@@ -23,6 +23,7 @@ from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
 from pipeline.resolve import crawl
+from pipeline.transform import normalize
 
 
 def _configure_logging() -> None:
@@ -302,6 +303,43 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build(_: argparse.Namespace) -> int:
+    """Unify both spines and attach whatever identity has been resolved so far.
+
+    Deliberately runs against partial crawls. The resolution join is a left join, so this
+    produces a usable table at any point during the eleven-hour crawl rather than only at
+    the end — and the coverage it reports is the honest current state.
+    """
+    paths.ensure_dirs()
+    long_spine = _load_billboard()
+    wide = [
+        pl.read_parquet(path) for path in sorted(paths.NORMALIZED.glob("spotify_daily_*.parquet"))
+    ]
+    charts = normalize.unify(long_spine, wide)
+
+    def _read(service: str) -> pl.DataFrame | None:
+        path = crawl.checkpoint_path(service, paths.NORMALIZED)
+        return pl.read_parquet(path) if path.exists() else None
+
+    resolved = normalize.attach_identity(charts, _read("musicbrainz"), _read("deezer"))
+    out = paths.PUBLIC / "chart_entries.parquet"
+    resolved.write_parquet(out)
+
+    by_chart = resolved.group_by("chart").agg(
+        pl.len().alias("rows"),
+        pl.col("market").n_unique().alias("markets"),
+        pl.col("date").n_unique().alias("days"),
+    )
+    print(by_chart.sort("chart"))
+    for column in ("isrc", "mbid"):
+        if column in resolved.columns:
+            covered = resolved.filter(pl.col(column).is_not_null()).height
+            share = covered / resolved.height if resolved.height else 0.0
+            print(f"{column}: {covered:,}/{resolved.height:,} chart rows ({share:.1%})")
+    print(f"\nwrote {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
@@ -334,6 +372,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--service", choices=crawl.SERVICES, required=True)
     p.add_argument("--limit", type=int, default=None, help="stop after N new tracks")
     p.set_defaults(func=cmd_resolve)
+
+    p = sub.add_parser("build", help="unify both spines with resolved identity")
+    p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("report", help="write docs/data-availability.md")
     p.set_defaults(func=cmd_report)
