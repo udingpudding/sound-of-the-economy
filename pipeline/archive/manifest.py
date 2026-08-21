@@ -81,10 +81,30 @@ class Manifest:
         return cls(entries, path=path)
 
     def save(self) -> None:
-        """Write the manifest, sorted, via a temporary file so an interrupted run cannot
-        truncate the provenance record."""
+        """Write the manifest, sorted, merging with whatever is already on disk.
+
+        Written via a temporary file so an interrupted run cannot truncate the provenance
+        record, and merged so a concurrent one cannot erase it. A manifest is loaded at the
+        start of a run and written at the end, so two overlapping runs would otherwise each
+        write the state they loaded plus their own additions, and whichever finished last
+        would silently drop the other's entries. The archived bytes survive that — they are
+        content-addressed — but the record of where they came from does not, and that is
+        the part that cannot be reconstructed.
+
+        Merging is by content identity, so a revision recorded by another writer is kept
+        alongside ours rather than resolved: two hashes under one key means the publisher
+        changed a document, which is a finding in its own right.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        ordered = sorted(self._entries, key=ManifestEntry._sort_key)
+
+        by_identity: dict[tuple[str, str, str], ManifestEntry] = {}
+        if self.path.exists():
+            for entry in Manifest.load(self.path):
+                by_identity[entry.identity] = entry
+        for entry in self._entries:
+            by_identity.setdefault(entry.identity, entry)
+
+        ordered = sorted(by_identity.values(), key=ManifestEntry._sort_key)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as handle:
             for entry in ordered:
