@@ -29,8 +29,24 @@ dependencies = [
 # availability audit and must be runnable without dragging in numba, LLVM or a Fortran
 # toolchain. They arrive in Phase 2 and Phase 4 respectively.
 audio = [
-    "librosa>=0.10",
+    # numpy/scipy only, deliberately. librosa pulls numba, which pulls llvmlite, which needs
+    # a CMake toolchain to build LLVM from source — and it does not build on this platform.
+    #
+    # Writing the extraction against scipy is the better answer anyway. The feature
+    # definitions become ours and can be stated exactly in the methodology, rather than
+    # being "whatever librosa's default onset detector does this release"; and there is a
+    # 25,000-track overlap with Spotify's own tempo, energy and mode to validate them
+    # against, which is a far stronger check than inheriting someone else's implementation.
+    "scipy>=1.14",
     "soundfile>=0.12",
+]
+text = [
+    # VADER is pure Python with a bundled lexicon — no model download, no network, and the
+    # same scores on any machine, which matters for a figure we publish.
+    "vaderSentiment>=3.3",
+    # Language detection, because VADER is English-only and this panel is 73 countries.
+    # Scoring Spanish lyrics with an English lexicon produces noise shaped like data.
+    "langdetect>=1.0.9",
 ]
 stats = [
     "statsmodels>=0.14",
