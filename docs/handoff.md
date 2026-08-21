@@ -107,3 +107,18 @@ analysis.
 - **Never write audio or lyric text to disk.** Derived scores and identifiers only.
 - **`ruff format` rewrites lines**, which silently breaks string-replace edits. Assert that a
   target exists before replacing it.
+
+## Update — audio extractor fixes are running as a subagent initiative
+
+`docs/calibration.md` measured the extractor against Spotify's own figures and found
+components 1-3 unfit to use: tempo correlates 0.20 raw (0.88 octave-folded), and mode agrees
+62% where a constant "major" scores 72%. The 156,000-track extraction crawl is therefore
+**not** started — it is built, tested and resumable, and waits on the extractor.
+
+Three fix tasks are being executed subagent-driven against
+`docs/superpowers/plans/2026-08-21-audio-extractor-fixes.md`. Live state, resume steps and
+model allocation are in `.superpowers/sdd/2026-08-21-audio-extractor-fixes/progress.md` —
+**read that ledger before doing anything in this area.**
+
+Also still running in the background, unaffected: the MusicBrainz identity crawl and the
+Internet Archive backfill. Both resumable; see the commands above.
