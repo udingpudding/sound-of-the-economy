@@ -1,0 +1,151 @@
+"""Command line entry point.
+
+Phase 0 only. The commands here answer "what data can this project actually get?" — nothing
+yet builds an index or runs a test, because designing either before the answer is known is
+how a research project ends up with a beautiful pipeline over data that cannot support it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+
+import httpx
+import polars as pl
+
+from pipeline import paths
+from pipeline.archive.fetcher import Fetcher
+from pipeline.archive.sources import billboard
+from pipeline.audit import cache, runner, sampling, wayback
+
+
+def _configure_logging() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+
+def cmd_fetch_billboard(args: argparse.Namespace) -> int:
+    """Archive the full Hot 100 history — one 44 MB request, not 3,551 small ones."""
+    paths.ensure_dirs()
+    with Fetcher() as fetcher:
+        result = fetcher.fetch(billboard.SOURCE, "all", billboard.ALL_URL, force=args.force)
+        dates = fetcher.fetch(
+            billboard.SOURCE, "valid_dates", billboard.DATES_URL, force=args.force
+        )
+        fetcher.save()
+
+    for label, outcome in (("all.json", result), ("valid_dates.json", dates)):
+        print(f"{label}: {outcome.outcome}" + (f" ({outcome.detail})" if outcome.detail else ""))
+    return 0 if result.ok else 1
+
+
+def _load_billboard() -> pl.DataFrame:
+    from pipeline.archive import store
+    from pipeline.archive.manifest import Manifest
+
+    entry = Manifest.load().latest(billboard.SOURCE, "all")
+    if entry is None:
+        raise SystemExit("Hot 100 not archived yet — run: pipeline fetch-billboard")
+    return billboard.parse_all(store.read_blob(billboard.SOURCE, entry.sha256, ".json"))
+
+
+def cmd_chart_summary(_: argparse.Namespace) -> int:
+    """What the long spine actually contains, before anyone relies on it."""
+    frame = _load_billboard()
+    by_decade = (
+        frame.with_columns((pl.col("date").dt.year() // 10 * 10).alias("decade"))
+        .group_by("decade")
+        .agg(
+            pl.len().alias("rows"),
+            pl.col("date").n_unique().alias("weeks"),
+            pl.struct("artist", "title").n_unique().alias("distinct_tracks"),
+        )
+        .sort("decade")
+    )
+    print(f"rows: {frame.height:,}")
+    print(f"weeks: {frame['date'].n_unique():,}")
+    print(f"range: {frame['date'].min()} .. {frame['date'].max()}")
+    print(f"distinct tracks: {frame.select(pl.struct('artist', 'title').n_unique()).item():,}")
+    print()
+    print(by_decade)
+    return 0
+
+
+def cmd_wayback(args: argparse.Namespace) -> int:
+    """Measure how much of the 2022-2025 gap the Internet Archive can fill."""
+    paths.ensure_dirs()
+    rows = []
+    with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as client:
+        for market in wayback.PROBE_MARKETS:
+            coverage = wayback.probe_market(client, market, timeout=args.timeout)
+            status = "ok" if coverage.reachable else f"UNREACHABLE ({coverage.detail})"
+            print(f"{market:>7}  {coverage.total_days:>6} days  {status}")
+            if coverage.days_by_year:
+                print(f"         {coverage.days_by_year}")
+            rows.append(
+                {
+                    "market": market,
+                    "reachable": coverage.reachable,
+                    "total_days": coverage.total_days,
+                    "days_by_year": json.dumps(coverage.days_by_year),
+                    "detail": coverage.detail,
+                }
+            )
+
+    out = paths.PUBLIC / "wayback_coverage.parquet"
+    pl.DataFrame(rows).write_parquet(out)
+    print(f"\nwrote {out}")
+    return 0
+
+
+def cmd_coverage(args: argparse.Namespace) -> int:
+    """The headline Phase 0 question: can we get features for this music, by decade?"""
+    paths.ensure_dirs()
+    frame = _load_billboard()
+    sample = sampling.stratify_by_decade(frame, per_decade=args.per_decade, seed=args.seed)
+    print(f"probing {sample.height} tracks across {sample['decade'].n_unique()} decades\n")
+
+    store = cache.JsonCache(paths.RESOLVE_CACHE)
+    contact = os.environ.get("MUSICBRAINZ_CONTACT", "via repository issues")
+    with runner.Client(store, contact) as client:
+        verdicts = runner.run(sample, client)
+
+    out = paths.PUBLIC / "coverage.parquet"
+    verdicts.write_parquet(out)
+    print(f"\nwrote {out}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_logging()
+    parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("fetch-billboard", help="archive the full Hot 100 history")
+    p.add_argument("--force", action="store_true", help="re-fetch even if already archived")
+    p.set_defaults(func=cmd_fetch_billboard)
+
+    p = sub.add_parser("chart-summary", help="describe the archived Hot 100")
+    p.set_defaults(func=cmd_chart_summary)
+
+    p = sub.add_parser("wayback", help="probe Internet Archive coverage of kworb charts")
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.set_defaults(func=cmd_wayback)
+
+    p = sub.add_parser("coverage", help="probe feature coverage by decade")
+    p.add_argument("--per-decade", type=int, default=60)
+    p.add_argument("--seed", type=int, default=20260821)
+    p.set_defaults(func=cmd_coverage)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

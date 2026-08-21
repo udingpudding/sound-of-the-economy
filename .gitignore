@@ -15,9 +15,16 @@ data/cache/lyrics/
 *.mp3
 *.wav
 
-# Resolution caches ARE committed — the MusicBrainz cache costs ~9 hours to rebuild at
-# their 1 req/s rate limit, and it is pure public identifier mapping.
-!data/cache/resolve/
+# Response caches are local working state and are NOT committed. The instinct to commit
+# them is right — the MusicBrainz crawl costs ~9 hours at 1 req/s and losing it is a real
+# setback — but raw payloads are the wrong artefact to preserve. A single search response
+# runs to 400 KB, and the full 32,683-track backfill would put roughly 1.5 GB of JSON into
+# git to protect a mapping that fits in a few megabytes.
+#
+# What IS committed is the distilled result: data/public/resolution.parquet, mapping
+# (artist, title) to MBID and ISRC. That is the expensive fact. The payloads it was derived
+# from stay on whichever machine did the crawling.
+data/cache/
 
 # Python
 .venv/
