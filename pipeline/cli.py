@@ -169,12 +169,25 @@ def cmd_report(_: argparse.Namespace) -> int:
 
 
 def _list_captures(market: str, since: int, timeout: float) -> list[str]:
-    """Capture timestamps for one market, retrying because CDX throttles under load.
+    """Capture timestamps for one market, cached on disk and retried.
 
-    Failure raises. An earlier version made two CDX calls and read the second one's
-    throttled empty body as "nothing archived", then wrote an empty chart file over good
-    data — a service failure wearing the costume of a finding.
+    Cached because the listing barely changes and CDX is the flakiest thing this project
+    touches — it is slow, it throttles under exactly the load a multi-market backfill
+    produces, and a re-run should not re-ask a question already answered. The first attempt
+    at a full backfill wedged for six minutes on retries for a market whose listing had been
+    fetched successfully twenty minutes earlier.
+
+    Failure raises. An earlier version made two CDX calls and read the second one's throttled
+    empty body as "nothing archived", then wrote an empty chart file over good data — a
+    service failure wearing the costume of a finding.
     """
+    store = cache.JsonCache(paths.RESOLVE_CACHE)
+    key = f"{market}|{since}"
+    if store.has("cdx", key):
+        cached = store.get("cdx", key)
+        if cached:
+            return list(cached)
+
     last: Exception | None = None
     with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as client:
         for attempt in range(4):
@@ -191,15 +204,17 @@ def _list_captures(market: str, since: int, timeout: float) -> list[str]:
                     },
                     timeout=timeout,
                 )
-                return wayback.parse_snapshot_listing(
+                timestamps = wayback.parse_snapshot_listing(
                     response.text, status_code=response.status_code
                 )
+                store.put("cdx", key, timestamps)
+                return timestamps
             except (wayback.CdxUnavailable, httpx.HTTPError) as exc:
                 last = exc
                 logging.getLogger("backfill").warning(
                     "CDX attempt %d for %s failed: %s", attempt + 1, market, exc
                 )
-                time.sleep(5 * (attempt + 1))
+                time.sleep(10 * (attempt + 1))
     raise wayback.CdxUnavailable(f"{market}: {last}")
 
 
