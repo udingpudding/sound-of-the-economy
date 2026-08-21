@@ -1,0 +1,109 @@
+# Where this project is, and what to do next
+
+Written 2026-08-21. Phases 0, 1 and 2 are built. Nothing has been analysed yet — no
+statistics have been run and no finding exists.
+
+## State
+
+218 tests, lint and format clean, CI green. All work is on `dev`; PR #1 tracks the branch.
+
+| Phase | Status |
+|---|---|
+| 0 — Data availability audit | **Done.** `docs/data-availability.md` |
+| 1 — Chart spines and identity | **Done.** Crawls still filling in (below) |
+| 2 — Feature components | **Built and tested.** Not yet run over real audio |
+| 3 — The Greyscale Index | Not started |
+| 4 — Statistics | Not started. **Preregister before running anything** |
+| 5 — Dashboard | Not started |
+| 6 — Trading signal | Deferred by decision |
+
+### Data on disk
+
+`data/` is gitignored apart from `data/public/`. Nothing below needs re-fetching.
+
+| File | What it is |
+|---|---|
+| `normalized/chart_entries.parquet` | 23M rows. One source per market-day, depth-normalised to 50 |
+| `normalized/track_features.parquet` | 178k distinct tracks with attributes gathered across sources |
+| `normalized/unified.parquet` | Pre-split intermediate; rebuildable, safe to delete |
+| `normalized/resolution_{deezer,musicbrainz}.parquet` | Identity crawl checkpoints |
+| `normalized/spotify_daily_*.parquet` | Per-source chart archives |
+| `public/components.parquet` | Components 5 and 6 per market-day |
+| `public/coverage.parquet`, `public/wayback_coverage.parquet` | Phase 0 audit results |
+| `cache/resolve/` | Every probe response. **The expensive artefact — do not delete** |
+
+### Background jobs
+
+Three ran detached. They are resumable and idempotent: everything is cached, and re-running
+skips completed work. If they are no longer alive, restart with the same commands.
+
+```
+MUSICBRAINZ_CONTACT="us2055@stern.nyu.edu" uv run python -m pipeline resolve --service deezer
+MUSICBRAINZ_CONTACT="us2055@stern.nyu.edu" uv run python -m pipeline resolve --service musicbrainz
+bash /tmp/backfill_all.sh          # loops the 15 markets; recreate from docs if lost
+```
+
+Last observed:
+
+| Job | Progress | Share of Hot 100 rows covered |
+|---|---|---|
+| Deezer (ISRC) | 29,700 / 32,683 tracks (90.9%), 74% resolve | **99.2%** |
+| MusicBrainz (MBID) | 2,605 / 32,683 (8.0%), 89% resolve | 22.2% |
+| Wayback captures | 2,103 of 4,556; markets `us`, `global`, `gb`, `de` complete, `za` in flight | — |
+
+**The MusicBrainz crawl is not on the critical path.** Phase 0 demoted AcousticBrainz to a
+cross-check, and every primary feature source keys off ISRC or artist/title. It can run for
+another day without blocking anything.
+
+## Next steps, in order
+
+### 1. Crawl release dates, then rerun components
+
+Catalog share is currently derived from first-chart-appearance, which cannot make a track
+eighteen months old until the panel is eighteen months deep. `catalog_reliable` is false for
+98% of 2017 and 52% of 2018 as a result. Real release dates fix it.
+
+Deezer's `/track/isrc:{ISRC}` returns `release_date` and a fresh preview URL in one call, and
+ISRC now covers 99% of Hot 100 rows. Write it as a resumable crawl in the shape of
+`pipeline/resolve/crawl.py` — most-charted-first, checkpoint every 100 — then rerun
+`pipeline components`.
+
+### 2. Run the audio extraction and calibrate it
+
+`pipeline/features/audio.py` is validated against synthetic signals only. It has never seen
+real music.
+
+The calibration set already exists: roughly 25,000 tracks in the 2023-2025 window carry
+Spotify's own tempo, energy and mode alongside a Deezer preview. Extract features for those,
+compare, and publish the agreement before trusting the extractor anywhere else. Expect the
+tempo comparison to be the interesting one — the octave-error fix is a prior, not a
+guarantee.
+
+The same crawl feeds components 1-3 for the whole panel. Preview URLs are time-signed, so
+fetch and decode in the same pass; never write audio to disk.
+
+### 3. Build the index, then preregister
+
+Components 1-6 exist but are not yet combined. Z-score within country and within era,
+publish each component separately, and take an unweighted mean — no weighting scheme, for
+the reason in the README.
+
+Then **write `docs/methodology.md` and commit it before running a single test.** The
+hypothesis, the primary specification, and the stopping rule. Git history is what proves the
+spec was not fitted to the answer, and it only proves that if the commit precedes the
+analysis.
+
+## Things that will bite whoever picks this up
+
+- **Paths contain a trailing space.** The repo lives under `~/Desktop/Brain Dump /`. Always
+  quote.
+- **Chart depth must stay normalised.** HHI over 200 rows is mechanically lower than over 50,
+  and the sources publish different depths. `normalize.top_n` is not tidiness.
+- **Absence must stay null.** Zero streams is a measurement, zero valence means relentlessly
+  bleak, and a zero release date makes an old song new. Every one of those would push the
+  index toward the answer the hypothesis predicts.
+- **Lyrics are English-only.** VADER over Spanish returns a number, not an error, and its
+  noise correlates with market wealth. Component 4's coverage must be published per market.
+- **Never write audio or lyric text to disk.** Derived scores and identifiers only.
+- **`ruff format` rewrites lines**, which silently breaks string-replace edits. Assert that a
+  target exists before replacing it.
