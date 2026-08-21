@@ -11,6 +11,7 @@ from pathlib import Path
 
 import polars as pl
 
+from pipeline import atomic
 from pipeline.resolve import names
 
 
@@ -181,8 +182,7 @@ def run(
         frame = pl.DataFrame(buffered, schema=schema)
         if path.exists():
             frame = pl.concat([pl.read_parquet(path), frame], how="vertical")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        frame.write_parquet(path)
+        atomic.write_parquet(frame, path)
         buffered.clear()
 
     for index, row in enumerate(todo.iter_rows(named=True), start=1):

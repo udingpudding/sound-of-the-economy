@@ -17,7 +17,7 @@ import time
 import httpx
 import polars as pl
 
-from pipeline import paths
+from pipeline import atomic, paths
 from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, kaggle, kworb
@@ -102,7 +102,7 @@ def cmd_wayback(args: argparse.Namespace) -> int:
             )
 
     out = paths.PUBLIC / "wayback_coverage.parquet"
-    pl.DataFrame(rows).write_parquet(out)
+    atomic.write_parquet(pl.DataFrame(rows), out)
     print(f"\nwrote {out}")
     return 0
 
@@ -120,7 +120,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
         verdicts = runner.run(sample, client)
 
     out = paths.PUBLIC / "coverage.parquet"
-    verdicts.write_parquet(out)
+    atomic.write_parquet(verdicts, out)
     print(f"\nwrote {out}")
     return 0
 
@@ -137,7 +137,7 @@ def cmd_report(_: argparse.Namespace) -> int:
     summary = report.summarise(verdicts)
 
     resolution = report.distil_resolution(verdicts)
-    resolution.write_parquet(paths.PUBLIC / "resolution.parquet")
+    atomic.write_parquet(resolution, paths.PUBLIC / "resolution.parquet")
 
     chart = _load_billboard()
     distinct_tracks = chart.select(pl.struct("artist", "title").n_unique()).item()
@@ -272,7 +272,7 @@ def cmd_backfill(args: argparse.Namespace) -> int:
         print(f"{market}: no usable captures from {len(timestamps)} tried; {out.name} untouched")
         return 1
 
-    charts.write_parquet(out)
+    atomic.write_parquet(charts, out)
     print(
         f"{market}: {charts['date'].n_unique()} chart days, {charts.height:,} rows "
         f"({skipped} captures unusable) -> {out}"
@@ -366,13 +366,22 @@ def cmd_build(_: argparse.Namespace) -> int:
     rather than implying completeness.
     """
     paths.ensure_dirs()
-    long_spine = _load_billboard().lazy()
+    long_spine = _load_billboard().lazy().with_columns(pl.lit("billboard").alias("source"))
+
+    def _source_of(stem: str) -> str:
+        if stem.endswith("2017_2021"):
+            return "kaggle_legacy"
+        if stem.endswith("2023_2025"):
+            return "kaggle_modern"
+        return "kworb"
+
     wide = [
-        pl.scan_parquet(path) for path in sorted(paths.NORMALIZED.glob("spotify_daily_*.parquet"))
+        pl.scan_parquet(path).with_columns(pl.lit(_source_of(path.stem)).alias("source"))
+        for path in sorted(paths.NORMALIZED.glob("spotify_daily_*.parquet"))
     ]
     print(f"spines: 1 long + {len(wide)} wide")
 
-    charts = normalize.unify_lazy([long_spine, *wide])
+    combined = normalize.unify_lazy([long_spine, *wide])
 
     for service, columns in (
         ("musicbrainz", ["track_key", "mbid"]),
@@ -381,14 +390,31 @@ def cmd_build(_: argparse.Namespace) -> int:
         path = crawl.checkpoint_path(service, paths.NORMALIZED)
         if path.exists():
             resolution = pl.scan_parquet(path).select(columns).unique(subset="track_key")
-            charts = charts.join(resolution, on="track_key", how="left")
+            combined = combined.join(resolution, on="track_key", how="left")
 
-    out = paths.NORMALIZED / "chart_entries.parquet"
-    charts.sink_parquet(out)
+    # Materialised once, then projected twice. The two outputs derive from the same scans,
+    # and the backfill rewrites market files while this runs — so re-executing the plan for
+    # the second output can read a file that was replaced since the first, which surfaces as
+    # a torn parquet page. One pass over the sources fixes that and is cheaper besides.
+    unified_path = paths.NORMALIZED / "unified.parquet"
+    staging = unified_path.with_name(f".{unified_path.name}.tmp")
+    combined.sink_parquet(staging)
+    staging.replace(unified_path)
+    unified = pl.scan_parquet(unified_path)
 
-    frame = pl.scan_parquet(out)
-    summary = (
-        frame.group_by("chart")
+    chart_path = paths.NORMALIZED / "chart_entries.parquet"
+    staging = chart_path.with_name(f".{chart_path.name}.tmp")
+    normalize.select_chart_rows(unified).sink_parquet(staging)
+    staging.replace(chart_path)
+
+    features_path = paths.NORMALIZED / "track_features.parquet"
+    staging = features_path.with_name(f".{features_path.name}.tmp")
+    normalize.extract_track_features(unified).sink_parquet(staging)
+    staging.replace(features_path)
+
+    chart = pl.scan_parquet(chart_path)
+    print(
+        chart.group_by("chart")
         .agg(
             pl.len().alias("rows"),
             pl.col("market").n_unique().alias("markets"),
@@ -398,14 +424,22 @@ def cmd_build(_: argparse.Namespace) -> int:
         .sort("chart")
         .collect()
     )
-    print(summary)
 
-    total = frame.select(pl.len()).collect().item()
-    for column in ("isrc", "mbid"):
-        if column in frame.collect_schema().names():
-            covered = frame.select(pl.col(column).is_not_null().sum()).collect().item()
-            print(f"{column}: {covered:,}/{total:,} chart rows ({covered / total:.1%})")
-    print(f"\nwrote {out}")
+    features = pl.scan_parquet(features_path)
+    n_tracks = features.select(pl.len()).collect().item()
+    print(f"\ntrack_features: {n_tracks:,} distinct tracks")
+    coverage = features.select(
+        [
+            (pl.col(name).is_not_null().mean()).alias(name)
+            for name in ("isrc", "mbid", "release_date", "valence", "tempo")
+            if name in features.collect_schema().names()
+        ]
+    ).collect()
+    for name, value in zip(coverage.columns, coverage.row(0), strict=True):
+        print(f"  {name:14} {value:.1%}")
+
+    print(f"\nwrote {chart_path}")
+    print(f"wrote {features_path}")
     return 0
 
 
