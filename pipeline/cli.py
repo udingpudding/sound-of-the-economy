@@ -22,7 +22,7 @@ from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, kaggle, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
-from pipeline.features import metadata
+from pipeline.features import crawl_audio, metadata
 from pipeline.resolve import crawl
 from pipeline.transform import normalize
 
@@ -484,6 +484,67 @@ def cmd_components(_: argparse.Namespace) -> int:
     return 0
 
 
+class _Http:
+    """Thin live client for the audio crawl: JSON that is never cached (preview URLs expire)
+    and binary downloads that are never stored."""
+
+    def __init__(self, contact: str) -> None:
+        self._client = httpx.Client(
+            timeout=45.0,
+            follow_redirects=True,
+            headers={"User-Agent": f"{runner.USER_AGENT}; contact: {contact}"},
+        )
+
+    def get(self, url: str) -> dict:
+        response = self._client.get(url)
+        return response.json() if response.status_code < 400 else {}
+
+    def download(self, url: str) -> bytes:
+        response = self._client.get(url)
+        return response.content if response.status_code < 400 else b""
+
+    def close(self) -> None:
+        self._client.close()
+
+
+def cmd_audio(args: argparse.Namespace) -> int:
+    """Crawl release dates and audio features together, most-charted-first."""
+    paths.ensure_dirs()
+    chart_path = paths.NORMALIZED / "chart_entries.parquet"
+    if not chart_path.exists():
+        raise SystemExit("no chart table — run: pipeline build")
+
+    tracks = (
+        pl.scan_parquet(chart_path)
+        .filter(pl.col("track_key").is_not_null())
+        .group_by("track_key")
+        .agg(
+            pl.col("artist").first(),
+            pl.col("title").first(),
+            pl.col("spotify_track_id").drop_nulls().first(),
+            pl.len().alias("chart_weight"),
+        )
+        .collect()
+    )
+    print(f"{tracks.height:,} distinct tracks in the panel")
+
+    out = paths.NORMALIZED / "audio_features.parquet"
+    store = cache.JsonCache(paths.RESOLVE_CACHE)
+    contact = os.environ.get("MUSICBRAINZ_CONTACT", "via repository issues")
+    http = _Http(contact)
+    try:
+        with runner.Client(store, contact) as client:
+            crawl_audio.run(tracks, client, http, path=out, limit=args.limit)
+    finally:
+        http.close()
+
+    if out.exists():
+        done = pl.read_parquet(out)
+        print(done.group_by("status").len().sort("len", descending=True))
+        print(f"\n{done.height:,} tracks probed -> {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
@@ -522,6 +583,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("build", help="unify both spines with resolved identity")
     p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser("audio", help="crawl release dates and audio features")
+    p.add_argument("--limit", type=int, default=None)
+    p.set_defaults(func=cmd_audio)
 
     p = sub.add_parser("components", help="compute the metadata index components")
     p.set_defaults(func=cmd_components)
