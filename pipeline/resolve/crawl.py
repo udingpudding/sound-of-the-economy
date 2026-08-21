@@ -14,7 +14,7 @@ import polars as pl
 from pipeline.resolve import names
 
 
-def track_key(artist: str, title: str) -> str:
+def track_key(artist: str | None, title: str | None) -> str | None:
     """Stable identity for one song, tolerant of spelling noise between chart sources.
 
     Built from the normalised forms so that the same record arriving from Billboard and from
@@ -22,7 +22,13 @@ def track_key(artist: str, title: str) -> str:
     artist credit rather than the lead act, because "Drake" and "Drake Featuring 21 Savage"
     are different songs even though they resolve through the same lead.
     """
-    return f"{names.normalize_for_match(artist)}\x1f{names.normalize_for_match(title)}"
+    left = names.normalize_for_match(artist)
+    right = names.normalize_for_match(title)
+    if not left or not right:
+        # Unidentifiable. Null rather than a key of empty strings, which would collide every
+        # such row in the archive into a single "song" holding all of their chart weight.
+        return None
+    return f"{left}\x1f{right}"
 
 
 def distinct_tracks(chart: pl.DataFrame) -> pl.DataFrame:

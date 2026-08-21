@@ -79,6 +79,62 @@ That is better than a workaround. The track id resolves to an ISRC directly, so 
 streaming spine needs none of the fuzzy title matching the Billboard spine depends on — and
 none of its error rate.
 
+## Phase 1 addendum: the Kaggle archives were never blocked
+
+Phase 0 recorded the 2017-2021 backfill as blocked pending a Kaggle token. It was not.
+Both archives download with no authentication at all — verified by fetching bytes with the
+credential deliberately omitted, after an initial test proved nothing because the endpoint
+being probed was public and answered every auth variant identically, including none.
+
+| Archive | Rows | Span | Markets | Audio features |
+|---|---:|---|---:|---|
+| `dhruvildave/spotify-charts` | 20,321,904 | 2017-01-01 to 2021-12-31 | 69 | no |
+| `asaniczka/top-spotify-songs-in-73-countries` | 2,110,316 | 2023-10-18 to 2025-06-11 | 73 | **yes** |
+
+Andorra appears in the first archive with 79,592 viral50 rows and no top200 rows at all, so
+it drops out at the chart filter. 70 regions in, 69 markets out, and the difference is real
+rather than a mapping failure.
+
+### Spotify's own audio features survived the deprecation
+
+The modern archive carries valence, energy, tempo, mode and loudness — the exact fields
+Spotify withdrew on 2024-11-27, and the canonical measure the published literature is built
+on. Every month in the archive has zero missing values, including months after the cutoff,
+which is suspicious enough to test rather than accept.
+
+The test: isolate tracks whose *first appearance* is after 2024-11-27. If the maintainer had
+lost API access, those are the rows that would show it.
+
+| Cohort | Tracks | Valence mean | Valence sd | Distinct valences | Tempo mean |
+|---|---:|---:|---:|---:|---:|
+| First seen before 2024-11-27 | 17,794 | 0.535 | 0.228 | 1,122 | 122.4 |
+| **First seen after 2024-11-27** | 7,189 | 0.528 | 0.230 | 1,003 | 122.7 |
+
+Indistinguishable, and nothing like the constants or degenerate spread a fallback produces.
+The maintainer evidently kept a grandfathered quota extension, which Spotify's policy allowed
+for apps with approved extensions before the cutoff.
+
+**These are Spotify's numbers obtained through a third party, not ours.** The methodology
+page must say so. It also means the feature strategy is now three-tier rather than two:
+native Spotify features where the modern archive covers, preview-derived features everywhere
+else, AcousticBrainz as cross-check — and the overlap between the first two is a calibration
+set of some 25,000 tracks on which our own extraction can be checked against Spotify's before
+it is trusted anywhere.
+
+### Shape of the streaming panel
+
+Two dense daily windows with a sparser bridge between them:
+
+| Period | Density | Markets | Source |
+|---|---|---:|---|
+| 2017-01 to 2021-12 | daily | 56-69 | Kaggle legacy |
+| 2022-01 to 2023-09 | ~weekly | up to 15 | Internet Archive |
+| 2023-10 to 2025-06 | daily | 73 | Kaggle modern |
+| 2025-07 onward | ~weekly | up to 15 | Internet Archive |
+
+The COVID window is in the dense part, at 66-68 markets through 2020. That is the primary
+natural experiment and it is fully covered.
+
 <!-- generated:begin -->
 
 ## Chart spine

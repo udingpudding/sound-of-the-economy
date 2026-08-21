@@ -87,3 +87,12 @@ def test_reports_weighted_progress_not_just_track_count() -> None:
     assert progress.tracks_total == 3
     assert progress.weeks_done == 3
     assert progress.weeks_total == 6
+
+
+def test_track_key_is_null_when_identity_is_missing() -> None:
+    """A row with no artist cannot be identified. Its key must be null, not a key built from
+    empty strings — that would collide every unidentifiable row in the archive into one
+    "song" and hand it the pooled chart weight of all of them."""
+    assert crawl.track_key(None, "Some Title") is None
+    assert crawl.track_key("Some Artist", None) is None
+    assert crawl.track_key("", "") is None

@@ -33,19 +33,28 @@ def _conform(frame: pl.DataFrame) -> pl.DataFrame:
     return frame.with_columns(missing).select(list(SCHEMA))
 
 
-def add_track_key(frame: pl.DataFrame) -> pl.DataFrame:
+def add_track_key(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame | pl.LazyFrame:
     """Attach the normalised name-based identity used to join to the resolution table.
 
     Derived from artist and title rather than from a Spotify id on purpose: it is the only
     handle the Billboard spine has, and computing it for both spines is what lets the same
-    song be recognised across them. Heat Waves charting in 1975 and in 2022 would be the
-    same key, which is the intent.
+    song be recognised across them. Heat Waves charting in 1975 and in 2022 is the same key,
+    which is the intent.
+
+    Computed on distinct pairs and joined back, not per row. The normalisation is Python —
+    a regex cascade that cannot be expressed as a single polars expression — and the unified
+    table is 23M rows against roughly 150k distinct songs. Running the UDF per row would be
+    two orders of magnitude of wasted work on a table where most songs appear on hundreds of
+    chart days across dozens of markets.
     """
-    return frame.with_columns(
+    lazy = isinstance(frame, pl.LazyFrame)
+    pairs = (frame.lazy() if not lazy else frame).select("artist", "title").unique().collect()
+    keyed = pairs.with_columns(
         pl.struct("artist", "title")
         .map_elements(lambda s: track_key(s["artist"], s["title"]), return_dtype=pl.String)
         .alias("track_key")
     )
+    return frame.join(keyed.lazy() if lazy else keyed, on=["artist", "title"], how="left")
 
 
 def unify(long_spine: pl.DataFrame, wide_spines: list[pl.DataFrame]) -> pl.DataFrame:
@@ -56,6 +65,17 @@ def unify(long_spine: pl.DataFrame, wide_spines: list[pl.DataFrame]) -> pl.DataF
     if not frames:
         return pl.DataFrame(schema=SCHEMA)
     return pl.concat(frames, how="vertical").sort("chart", "market", "date", "rank")
+
+
+def unify_lazy(frames: list[pl.LazyFrame]) -> pl.LazyFrame:
+    """Streaming form of :func:`unify`, for the full 23M-row table.
+
+    Not sorted. Sorting 23M rows materialises the whole thing, which is the one operation
+    this path exists to avoid; consumers that need order can sort the slice they care about.
+    """
+    if not frames:
+        return pl.DataFrame(schema=SCHEMA).lazy()
+    return pl.concat([_conform(add_track_key(f)) for f in frames], how="vertical")
 
 
 def attach_identity(

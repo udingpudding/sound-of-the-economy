@@ -20,7 +20,7 @@ import polars as pl
 from pipeline import paths
 from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
-from pipeline.archive.sources import backfill, billboard, kworb
+from pipeline.archive.sources import backfill, billboard, kaggle, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
 from pipeline.resolve import crawl
 from pipeline.transform import normalize
@@ -318,39 +318,93 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_build(_: argparse.Namespace) -> int:
-    """Unify both spines and attach whatever identity has been resolved so far.
+def cmd_ingest_kaggle(_: argparse.Namespace) -> int:
+    """Normalise both Kaggle chart archives into the shared schema.
 
-    Deliberately runs against partial crawls. The resolution join is a left join, so this
-    produces a usable table at any point during the eleven-hour crawl rather than only at
-    the end — and the coverage it reports is the honest current state.
+    Streamed rather than loaded: charts.csv is 26.2M rows and 3.5 GB uncompressed.
     """
     paths.ensure_dirs()
-    long_spine = _load_billboard()
+    raw = paths.RAW / "kaggle"
+
+    legacy = raw / "charts.csv"
+    if legacy.exists():
+        out = paths.NORMALIZED / "spotify_daily_2017_2021.parquet"
+        kaggle.parse_legacy(pl.scan_csv(legacy, infer_schema_length=10000)).sink_parquet(out)
+        frame = pl.scan_parquet(out)
+        summary = frame.select(
+            pl.len().alias("rows"),
+            pl.col("market").n_unique().alias("markets"),
+            pl.col("date").min().alias("first"),
+            pl.col("date").max().alias("last"),
+        ).collect()
+        print("2017-2021:", summary.row(0))
+
+    modern = raw / "universal_top_spotify_songs.csv"
+    if modern.exists():
+        out = paths.NORMALIZED / "spotify_daily_2023_2025.parquet"
+        kaggle.parse_modern(pl.scan_csv(modern, infer_schema_length=10000)).sink_parquet(out)
+        frame = pl.scan_parquet(out)
+        summary = frame.select(
+            pl.len().alias("rows"),
+            pl.col("market").n_unique().alias("markets"),
+            pl.col("date").min().alias("first"),
+            pl.col("date").max().alias("last"),
+            (pl.col("valence").null_count() / pl.len()).alias("valence_missing"),
+        ).collect()
+        print("2023-2025:", summary.row(0))
+    return 0
+
+
+def cmd_build(_: argparse.Namespace) -> int:
+    """Unify every spine and attach whatever identity has been resolved so far.
+
+    Streamed. The unified table is ~23M rows once both Kaggle archives are in, and the point
+    of the lazy path is never to hold it whole.
+
+    Deliberately runs against partial crawls, joining left, so it produces a usable table at
+    any point during the eleven-hour resolution run and reports the honest current coverage
+    rather than implying completeness.
+    """
+    paths.ensure_dirs()
+    long_spine = _load_billboard().lazy()
     wide = [
-        pl.read_parquet(path) for path in sorted(paths.NORMALIZED.glob("spotify_daily_*.parquet"))
+        pl.scan_parquet(path) for path in sorted(paths.NORMALIZED.glob("spotify_daily_*.parquet"))
     ]
-    charts = normalize.unify(long_spine, wide)
+    print(f"spines: 1 long + {len(wide)} wide")
 
-    def _read(service: str) -> pl.DataFrame | None:
+    charts = normalize.unify_lazy([long_spine, *wide])
+
+    for service, columns in (
+        ("musicbrainz", ["track_key", "mbid"]),
+        ("deezer", ["track_key", "isrc", "has_preview"]),
+    ):
         path = crawl.checkpoint_path(service, paths.NORMALIZED)
-        return pl.read_parquet(path) if path.exists() else None
+        if path.exists():
+            resolution = pl.scan_parquet(path).select(columns).unique(subset="track_key")
+            charts = charts.join(resolution, on="track_key", how="left")
 
-    resolved = normalize.attach_identity(charts, _read("musicbrainz"), _read("deezer"))
-    out = paths.PUBLIC / "chart_entries.parquet"
-    resolved.write_parquet(out)
+    out = paths.NORMALIZED / "chart_entries.parquet"
+    charts.sink_parquet(out)
 
-    by_chart = resolved.group_by("chart").agg(
-        pl.len().alias("rows"),
-        pl.col("market").n_unique().alias("markets"),
-        pl.col("date").n_unique().alias("days"),
+    frame = pl.scan_parquet(out)
+    summary = (
+        frame.group_by("chart")
+        .agg(
+            pl.len().alias("rows"),
+            pl.col("market").n_unique().alias("markets"),
+            pl.col("date").min().alias("first"),
+            pl.col("date").max().alias("last"),
+        )
+        .sort("chart")
+        .collect()
     )
-    print(by_chart.sort("chart"))
+    print(summary)
+
+    total = frame.select(pl.len()).collect().item()
     for column in ("isrc", "mbid"):
-        if column in resolved.columns:
-            covered = resolved.filter(pl.col(column).is_not_null()).height
-            share = covered / resolved.height if resolved.height else 0.0
-            print(f"{column}: {covered:,}/{resolved.height:,} chart rows ({share:.1%})")
+        if column in frame.collect_schema().names():
+            covered = frame.select(pl.col(column).is_not_null().sum()).collect().item()
+            print(f"{column}: {covered:,}/{total:,} chart rows ({covered / total:.1%})")
     print(f"\nwrote {out}")
     return 0
 
@@ -387,6 +441,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--service", choices=crawl.SERVICES, required=True)
     p.add_argument("--limit", type=int, default=None, help="stop after N new tracks")
     p.set_defaults(func=cmd_resolve)
+
+    p = sub.add_parser("ingest-kaggle", help="normalise the Kaggle chart archives")
+    p.set_defaults(func=cmd_ingest_kaggle)
 
     p = sub.add_parser("build", help="unify both spines with resolved identity")
     p.set_defaults(func=cmd_build)

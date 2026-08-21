@@ -38,12 +38,14 @@ _MARKER_RE = re.compile(
 _LUCENE_SPECIAL = r'+-&|!(){}[]^"~*?:\\/' + "'"
 
 
-def primary_artist(credit: str) -> str:
+def primary_artist(credit: str | None) -> str:
     """The lead act from a chart credit string.
 
     ``"Drake Featuring 21 Savage"`` becomes ``"Drake"``; ``"Simon & Garfunkel"`` is returned
     unchanged, because it is one act rather than two.
     """
+    if not credit:
+        return ""
     collapsed = " ".join(credit.split())
     match = _MARKER_RE.search(collapsed)
     if match is None:
@@ -145,8 +147,10 @@ def _strip_edition_suffixes(value: str) -> str:
     return current
 
 
-def normalize_for_match(value: str) -> str:
-    """Reduce a title or artist to a comparable core."""
+def normalize_for_match(value: str | None) -> str:
+    """Reduce a title or artist to a comparable core. A missing value reduces to nothing."""
+    if not value:
+        return ""
     without_feature = _TITLE_FEATURE_RE.sub("", value).strip()
     without_edition = _strip_edition_suffixes(without_feature)
     deapostrophised = _APOSTROPHE_RE.sub("", without_edition)
@@ -155,7 +159,7 @@ def normalize_for_match(value: str) -> str:
     return _LEADING_ARTICLE_RE.sub("", collapsed).strip()
 
 
-def matches(expected: str, candidate: str) -> bool:
+def matches(expected: str | None, candidate: str | None) -> bool:
     """Whether ``candidate`` from a fuzzy search is really ``expected``.
 
     Exact agreement after normalisation, never a similarity ratio. A ratio threshold looks
@@ -164,7 +168,7 @@ def matches(expected: str, candidate: str) -> bool:
     variants also admits those. Since the whole point is to be able to answer *no*, the
     comparison stays strict and the audit reports the resulting misses honestly.
     """
-    if not expected.strip() or not candidate.strip():
+    if not expected or not candidate or not expected.strip() or not candidate.strip():
         return False
 
     lowered = candidate.casefold()
@@ -174,7 +178,7 @@ def matches(expected: str, candidate: str) -> bool:
     return normalize_for_match(expected) == normalize_for_match(candidate)
 
 
-def artist_matches(expected: str, candidate: str) -> bool:
+def artist_matches(expected: str | None, candidate: str | None) -> bool:
     """Whether two artist credits describe the same act, ignoring how features are spelled.
 
     Billboard says "Lil Wayne Featuring Drake"; MusicBrainz says "Lil Wayne feat. Drake";

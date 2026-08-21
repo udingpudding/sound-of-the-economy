@@ -6,7 +6,11 @@ data/raw/*
 data/normalized/*
 !data/normalized/.gitkeep
 
-# data/public/ IS committed — it is what the site reads.
+# data/public/ IS committed — it is what the site reads. That means only *published*
+# artefacts belong there: the index, per-market aggregates, coverage tables. The unified
+# chart table is 23M rows and 325 MB, is derived from data/normalized/, and is rebuildable
+# with `pipeline build`, so it lives in normalized/ and is not committed. GitHub's 100 MB
+# limit caught this; the reasoning would hold at any size.
 
 # Audio previews and lyric text are copyrighted and NEVER committed. They pass through
 # memory to produce a feature vector and are discarded. See docs/methodology.md.

@@ -108,3 +108,20 @@ def test_titles_ignore_a_trailing_feature_credit() -> None:
 def test_a_feature_credit_does_not_make_different_songs_equal() -> None:
     assert not names.matches("Ocean", "Oceans (feat. Khalid)")
     assert not names.matches("Stay", "Stay With Me (feat. Someone)")
+
+
+# -- Missing values ----------------------------------------------------------------
+#
+# Real chart data has rows with no artist or no title. Found when the 23M-row build
+# crashed in the normaliser.
+
+
+def test_normalising_a_missing_value_is_not_a_crash() -> None:
+    assert names.normalize_for_match(None) == ""
+    assert names.primary_artist(None) == ""
+
+
+def test_nothing_matches_a_missing_value() -> None:
+    assert not names.matches(None, "Hey Jude")
+    assert not names.matches("Hey Jude", None)
+    assert not names.artist_matches(None, None)
