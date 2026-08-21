@@ -1,0 +1,49 @@
+# Archived source documents and intermediates.
+# data/raw/ holds immutable originals fetched from chart and macro sources. It is large
+# and reproducible from the manifest, so it is not committed. See docs/methodology.md.
+data/raw/*
+!data/raw/.gitkeep
+data/normalized/*
+!data/normalized/.gitkeep
+
+# data/public/ IS committed — it is what the site reads.
+
+# Audio previews and lyric text are copyrighted and NEVER committed. They pass through
+# memory to produce a feature vector and are discarded. See docs/methodology.md.
+data/cache/audio/
+data/cache/lyrics/
+*.mp3
+*.wav
+
+# Resolution caches ARE committed — the MusicBrainz cache costs ~9 hours to rebuild at
+# their 1 req/s rate limit, and it is pure public identifier mapping.
+!data/cache/resolve/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# DuckDB scratch
+*.duckdb
+*.duckdb.wal
+
+# Node / Astro
+node_modules/
+web/dist/
+web/.astro/
+.vercel/
+
+# Secrets — never commit. Keys live in .env locally, Actions secrets in CI.
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store

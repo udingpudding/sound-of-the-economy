@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pipeline:
+    name: Pipeline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      # Tests marked `network` hit live hosts — MusicBrainz, Deezer, LRCLIB, the Wayback
+      # Machine. They are excluded here so CI never fails because a rate limiter had a
+      # bad afternoon, and so this project never points CI traffic at free services that
+      # are doing us a favour by existing.
+      - name: Test
+        run: uv run pytest -q -m "not network"

@@ -1,0 +1,69 @@
+[project]
+name = "sound-of-the-economy"
+version = "0.1.0"
+description = "Does music turn grey before the economy does?"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { file = "LICENSE" }
+
+dependencies = [
+    # Fetching. httpx for HTTP/2 + timeouts; tenacity for backoff against
+    # MusicBrainz and Deezer, both of which rate-limit by design.
+    "httpx>=0.28",
+    "tenacity>=9.0",
+    # Parsing. selectolax for the kworb chart tables; zstandard to read the
+    # AcousticBrainz dumps, which ship as 30 zstd archives.
+    "selectolax>=0.3.27",
+    "zstandard>=0.23",
+    # Shaping and publishing.
+    "polars>=1.17",
+    "pyarrow>=18.1",
+    "duckdb>=1.1",
+    # Schema contracts on normalized output.
+    "pydantic>=2.10",
+    "python-dateutil>=2.9",
+]
+
+[dependency-groups]
+# Audio and statistics are deliberately NOT in the base dependencies. Phase 0 is an
+# availability audit and must be runnable without dragging in numba, LLVM or a Fortran
+# toolchain. They arrive in Phase 2 and Phase 4 respectively.
+audio = [
+    "librosa>=0.10",
+    "soundfile>=0.12",
+]
+stats = [
+    "statsmodels>=0.14",
+    "scipy>=1.14",
+    "pandas>=2.2",
+]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "respx>=0.22",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["pipeline/tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "network: hits real remote hosts; deselected by default in CI",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+# RUF001 flags en dashes as ambiguous. They are deliberate here: display strings carry
+# real typography ("1958-2026", "p < .05") and a hyphen would be wrong in a range.
+ignore = ["RUF001"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["pipeline"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
