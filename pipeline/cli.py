@@ -17,9 +17,11 @@ import httpx
 import polars as pl
 
 from pipeline import paths
+from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
-from pipeline.archive.sources import billboard
+from pipeline.archive.sources import backfill, billboard, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
+from pipeline.resolve import crawl
 
 
 def _configure_logging() -> None:
@@ -46,7 +48,6 @@ def cmd_fetch_billboard(args: argparse.Namespace) -> int:
 
 
 def _load_billboard() -> pl.DataFrame:
-    from pipeline.archive import store
     from pipeline.archive.manifest import Manifest
 
     entry = Manifest.load().latest(billboard.SOURCE, "all")
@@ -165,6 +166,105 @@ def cmd_report(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backfill(args: argparse.Namespace) -> int:
+    """Rebuild one market's streaming chart history from Internet Archive captures."""
+    paths.ensure_dirs()
+    market = args.market
+    source = "kworb_wayback"
+
+    with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as probe:
+        coverage = wayback.probe_market(probe, market, timeout=args.timeout)
+    if not coverage.reachable:
+        raise SystemExit(f"CDX unreachable for {market}: {coverage.detail}")
+
+    with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as probe:
+        listing = probe.get(
+            wayback.CDX,
+            params={
+                "url": backfill.KWORB.format(market=market),
+                "output": "json",
+                "fl": "timestamp",
+                "collapse": "timestamp:8",
+                "from": str(args.since),
+                "limit": "100000",
+            },
+            timeout=args.timeout,
+        )
+    timestamps = [row[0] for row in listing.json()[1:]] if listing.text.strip() else []
+    if args.limit:
+        timestamps = timestamps[: args.limit]
+    print(f"{market}: {len(timestamps)} captures to fetch")
+
+    frames = []
+    with Fetcher(min_interval=2.0) as fetcher:
+        for index, timestamp in enumerate(timestamps, start=1):
+            result = fetcher.fetch(
+                source, f"{market}/{timestamp}", backfill.snapshot_url(market, timestamp)
+            )
+            if not result.ok:
+                continue
+            entry = result.entry or fetcher.manifest.latest(source, f"{market}/{timestamp}")
+            if entry is None:
+                continue
+            try:
+                html = store.read_blob(source, entry.sha256, ".html").decode("utf-8", "replace")
+                frame = kworb.parse(html, market=market)
+            except kworb.ChartDateMissing:
+                continue  # partial capture; the audit expects some of these
+            except Exception as exc:
+                logging.getLogger("backfill").warning("%s: %s", timestamp, exc)
+                continue
+            frames.append(frame.with_columns(pl.lit(timestamp).alias("capture_timestamp")))
+            if index % 25 == 0:
+                logging.getLogger("backfill").info("%s: %d/%d", market, index, len(timestamps))
+        fetcher.save()
+
+    charts = backfill.reduce_captures(frames)
+    out = paths.NORMALIZED / f"spotify_daily_{market}.parquet"
+    charts.write_parquet(out)
+    days = charts["date"].n_unique() if charts.height else 0
+    print(f"{market}: {days} chart days, {charts.height:,} rows -> {out}")
+    return 0
+
+
+def cmd_resolve(args: argparse.Namespace) -> int:
+    """Crawl one service for track identity, resumably.
+
+    MusicBrainz allows one request per second, so the full Hot 100 is an eleven-hour run.
+    It is ordered most-charted-first and checkpointed every 100 tracks, so stopping it at
+    any point leaves usable results rather than a wasted afternoon.
+    """
+    paths.ensure_dirs()
+    chart = _load_billboard()
+    path = crawl.checkpoint_path(args.service, paths.NORMALIZED)
+
+    before = crawl.progress(chart, already_done=crawl.load_done(path))
+    print(
+        f"{args.service}: {before.tracks_done:,}/{before.tracks_total:,} tracks "
+        f"({before.track_fraction:.1%}), covering {before.week_fraction:.1%} of chart rows"
+    )
+
+    store = cache.JsonCache(paths.RESOLVE_CACHE)
+    contact = os.environ.get("MUSICBRAINZ_CONTACT", "via repository issues")
+    with runner.Client(store, contact) as client:
+        crawl.run(
+            chart,
+            client,
+            service=args.service,
+            path=path,
+            limit=args.limit,
+            log=lambda message: logging.getLogger("crawl").info(message),
+        )
+
+    after = crawl.progress(chart, already_done=crawl.load_done(path))
+    print(
+        f"{args.service}: {after.tracks_done:,}/{after.tracks_total:,} tracks "
+        f"({after.track_fraction:.1%}), covering {after.week_fraction:.1%} of chart rows"
+    )
+    print(f"checkpoint: {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
@@ -185,6 +285,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--per-decade", type=int, default=60)
     p.add_argument("--seed", type=int, default=20260821)
     p.set_defaults(func=cmd_coverage)
+
+    p = sub.add_parser("backfill", help="rebuild a market's charts from Archive captures")
+    p.add_argument("--market", required=True)
+    p.add_argument("--since", type=int, default=2021)
+    p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.set_defaults(func=cmd_backfill)
+
+    p = sub.add_parser("resolve", help="crawl a service for track identity (resumable)")
+    p.add_argument("--service", choices=crawl.SERVICES, required=True)
+    p.add_argument("--limit", type=int, default=None, help="stop after N new tracks")
+    p.set_defaults(func=cmd_resolve)
 
     p = sub.add_parser("report", help="write docs/data-availability.md")
     p.set_defaults(func=cmd_report)

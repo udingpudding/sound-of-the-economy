@@ -49,81 +49,35 @@ Each source is reported separately rather than blended, because the index compon
 independently: tempo and energy need a preview, sentiment needs lyric text, and the
 AcousticBrainz mood models need a recording that someone once analysed.
 
-## Two traps found while verifying the archive
+## Traps found while verifying the archive
 
-Both were confirmed against a real snapshot and both would have corrupted the panel
-silently.
+**Snapshot date is not chart date — real, and the most dangerous thing here.** The Wayback
+capture taken 2022-03-01 contains the kworb chart dated 2022-02-27. Capture happens whenever
+a crawler passed, and kworb publishes with a lag. A parser that trusts the Wayback timestamp
+would shift every observation one to three days early — and in an event study asking whether
+music moves *before* an economic shock, an error in that direction points straight at the
+hypothesis. The parser reads the date from the page and raises rather than defaulting if it
+is absent.
 
-**Snapshot date is not chart date.** The Wayback capture taken 2022-03-01 contains the
-kworb chart dated 2022-02-27. Capture happens whenever a crawler passed, and kworb itself
-publishes with a lag. A parser that trusts the Wayback timestamp would shift every
-observation one to three days early — which, in an event study measuring whether music
-moves *before* an economic shock, is an error pointing directly at the hypothesis. The
-chart date must be read from the page body.
+**Captures are not charts.** Several captures routinely carry the same chart day, and some
+captures are partial — the Archive stores whatever came back, including a page cut off
+mid-table. A truncated capture becomes a 40-song chart, which the concentration component
+would read as a market that had gone extraordinarily top-heavy. Captures are therefore
+reduced to one chart per market-day, preferring the most complete.
 
-**Artist and title are joined by a hyphen, and artists contain hyphens.** The top row of
-that snapshot reads `Carolina Gaitán - La Gaita-We Don't Talk About Bruno`. Splitting on
-the first hyphen, or the last, both give the wrong answer. Resolution needs to try
-candidate split points and accept the one that matches a known recording.
+**The artist/title hyphen was not a trap.** An earlier draft of this document reported it as
+one, on the basis of the *rendered* text: `Carolina Gaitán - La Gaita-We Don't Talk About
+Bruno` genuinely cannot be split reliably. But the markup separates them into their own
+anchors, and each href carries a Spotify id:
 
-The snapshot was otherwise complete: 200 chart positions with per-day stream counts,
-seven-day totals and cumulative totals — stream counts being what the chart-concentration
-component is computed from.
+```html
+<a href="../artist/29PgYEggDV3cDP9QYTogwv.html">Carolina Gaitán - La Gaita</a> -
+<a href="../track/52xJxFP6TqMuO4Yt0eOkMz.html">We Don't Talk About Bruno</a>
+```
 
-## Findings
-
-Sample: 480 tracks, 60 per decade, seed 20260821, zero failed probes. The tables are below;
-this is what they mean for the design.
-
-**Identity resolution holds across the whole series.** 87% of sampled tracks resolve to a
-MusicBrainz recording, and the rate is stable between 83% and 92% from the 1950s through
-the 2010s. There is no coverage cliff at any date, which was the main thing that could have
-made the long spine unusable. The 2020s are lower at 77%, consistent with MusicBrainz simply
-lagging on very recent releases rather than with anything structural.
-
-**AcousticBrainz cannot carry the audio components into the present.** Coverage runs 58-78%
-through the 2010s and then falls to 27% in the 2020s — 19% once weighted by chart presence.
-This is exactly what its own history predicts: crowd submissions stopped in February 2022,
-and the 2020s decade is mostly after that date. The number is a fact about the archive's
-end, not about the music.
-
-**Deezer previews are the fix, and they are era-independent.** Preview availability is 75%
-overall and essentially flat across decades — 75% in the 2020s, the same as the 2010s, where
-AcousticBrainz collapses. Since tempo, energy and mode are computed from the audio anyway,
-previews can carry components 1-3 across the entire period on their own.
-
-**This inverts the planned feature waterfall.** The plan had AcousticBrainz first and
-preview-derived features second. It has to be the other way around: previews are the primary
-source because they are the only one that spans the whole series, and AcousticBrainz becomes
-a cross-check on the eras it does cover. That is a better arrangement on the merits as well
-as by necessity — a single consistently-derived measure beats a measure that silently
-changes definition in 2022, which is precisely the kind of break an analysis of trends over
-time would mistake for a trend.
-
-**Lyrics are strong and modern-skewed.** LRCLIB rises from 65% in the 1950s to 97-98% in the
-2010s and 2020s. Component 4 is viable throughout, and best where the streaming panel also
-lives.
-
-**The weighted rates confirm why both are reported.** Chart-weighted coverage exceeds
-unweighted almost everywhere, most sharply in the early era: 1950s previews are 55% of
-distinct songs but 68% of chart weeks, and 1950s lyrics 65% against 74%. The songs that are
-hard to find are the ones that barely charted. Reporting only the unweighted figure would
-have understated every component, and in the 1950s would have understated it enough to argue
-for dropping the decade.
-
-### Consequences for the design
-
-- Components 5 and 6 (catalog share, chart concentration) need no external features and are
-  unaffected by any of this. They remain the first thing built.
-- Components 1-3 are computed from Deezer previews for the whole series, with
-  AcousticBrainz used to validate the derivation where both exist. That overlap — roughly
-  65% of the series — is a real opportunity: it lets us check our own tempo and mode
-  extraction against an independent Essentia implementation before trusting it anywhere.
-- Component 4 proceeds as planned.
-- The cross-country panel is **weekly, not daily**, and covers roughly ten markets.
-- **The Sri Lanka 2022 event study is cancelled.** The Internet Archive holds nothing for
-  that market. Turkey is usable mainly from 2025 and Ukraine is thin but non-zero through
-  the 2022 invasion; both need their sparsity stated wherever they are used.
+That is better than a workaround. The track id resolves to an ISRC directly, so the
+streaming spine needs none of the fuzzy title matching the Billboard spine depends on — and
+none of its error rate.
 
 <!-- generated:begin -->
 
