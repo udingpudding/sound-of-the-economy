@@ -22,6 +22,7 @@ from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, kaggle, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
+from pipeline.features import metadata
 from pipeline.resolve import crawl
 from pipeline.transform import normalize
 
@@ -443,6 +444,46 @@ def cmd_build(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_components(_: argparse.Namespace) -> int:
+    """Compute the metadata components of the Greyscale Index."""
+    chart_path = paths.NORMALIZED / "chart_entries.parquet"
+    features_path = paths.NORMALIZED / "track_features.parquet"
+    if not chart_path.exists():
+        raise SystemExit("no chart table — run: pipeline build")
+
+    chart = pl.scan_parquet(chart_path).drop("release_date")
+    features = (
+        pl.scan_parquet(features_path)
+        .select("spotify_track_id", "release_date")
+        .filter(pl.col("spotify_track_id").is_not_null())
+    )
+    joined = chart.join(features, on="spotify_track_id", how="left")
+
+    # Release estimates before components: catalog share needs a date for every track,
+    # and published dates only exist for the 2023-2025 window.
+    with_dates = metadata.add_first_charted(normalize.top_n(joined))
+    result = metadata.components(with_dates).collect()
+    out = paths.PUBLIC / "components.parquet"
+    atomic.write_parquet(result, out)
+
+    print(f"{result.height:,} market-days")
+    summary = (
+        result.group_by(pl.col("date").dt.year().alias("year"))
+        .agg(
+            pl.col("hhi").mean().round(4).alias("hhi"),
+            pl.col("hhi").is_not_null().mean().round(2).alias("hhi_cov"),
+            pl.col("catalog_share").mean().round(4).alias("catalog"),
+            pl.col("catalog_coverage").mean().round(2).alias("cat_cov"),
+            pl.col("catalog_reliable").mean().round(2).alias("cat_ok"),
+            pl.len().alias("days"),
+        )
+        .sort("year")
+    )
+    print(summary)
+    print(f"\nwrote {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
@@ -481,6 +522,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("build", help="unify both spines with resolved identity")
     p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser("components", help="compute the metadata index components")
+    p.set_defaults(func=cmd_components)
 
     p = sub.add_parser("report", help="write docs/data-availability.md")
     p.set_defaults(func=cmd_report)
