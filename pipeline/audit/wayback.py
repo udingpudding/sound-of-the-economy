@@ -16,6 +16,7 @@ timed out would be a false finding, and it is the kind that quietly kills a rese
 from __future__ import annotations
 
 import collections
+import json
 import logging
 from dataclasses import dataclass
 
@@ -47,6 +48,36 @@ PROBE_MARKETS = (
 )
 
 
+class CdxUnavailable(RuntimeError):
+    """The CDX API did not answer the question that was asked.
+
+    Distinct from "nothing is archived", and the distinction is the whole point. CDX is slow
+    and throttles under load; a 504 or a truncated body looks exactly like an empty result
+    unless something insists on the difference. Reading a failure as a zero once already
+    wrote an empty chart file over good data and reported a market as unarchived.
+    """
+
+
+def parse_snapshot_listing(body: str, *, status_code: int) -> list[str]:
+    """Capture timestamps from a CDX JSON listing.
+
+    A genuine empty result — Sri Lanka's answer — is a listing containing only its header
+    row. An empty *body* is not that; it is a response that failed to say anything.
+    """
+    if status_code >= 400:
+        raise CdxUnavailable(f"HTTP {status_code}")
+    text = body.strip()
+    if not text:
+        raise CdxUnavailable("empty response body")
+    try:
+        rows = json.loads(text)
+    except ValueError as exc:
+        raise CdxUnavailable(f"unparseable listing: {exc}") from exc
+    if not isinstance(rows, list):
+        raise CdxUnavailable("listing was not a JSON array")
+    return [row[0] for row in rows[1:] if row]
+
+
 @dataclass(slots=True)
 class MarketCoverage:
     market: str
@@ -59,16 +90,13 @@ class MarketCoverage:
         return sum(self.days_by_year.values())
 
 
-def parse_cdx(rows: list[list[str]]) -> dict[int, int]:
-    """Count distinct captured days per year from a CDX ``timestamp`` listing.
+def count_days_by_year(timestamps: list[str]) -> dict[int, int]:
+    """Count distinct captured days per year.
 
-    The first row is a header. Timestamps are ``YYYYMMDDhhmmss``; several captures of the
-    same day count once, because what the backfill needs is one good copy per day.
+    Timestamps are ``YYYYMMDDhhmmss``; several captures of the same day count once, because
+    what the backfill needs is one good copy per day.
     """
-    days: set[str] = set()
-    for row in rows[1:]:
-        if row and len(row[0]) >= 8:
-            days.add(row[0][:8])
+    days = {ts[:8] for ts in timestamps if len(ts) >= 8}
 
     counter: collections.Counter[int] = collections.Counter()
     for day in days:
@@ -100,16 +128,9 @@ def probe_market(client: httpx.Client, market: str, *, timeout: float = 120.0) -
             market, reachable=False, days_by_year={}, detail=f"HTTP {response.status_code}"
         )
 
-    text = response.text.strip()
-    if not text:
-        # An empty body is a real answer from CDX: nothing archived under this URL.
-        return MarketCoverage(market, reachable=True, days_by_year={})
-
     try:
-        rows = response.json()
-    except ValueError:
-        return MarketCoverage(
-            market, reachable=False, days_by_year={}, detail="unparseable CDX response"
-        )
+        timestamps = parse_snapshot_listing(response.text, status_code=response.status_code)
+    except CdxUnavailable as exc:
+        return MarketCoverage(market, reachable=False, days_by_year={}, detail=str(exc))
 
-    return MarketCoverage(market, reachable=True, days_by_year=parse_cdx(rows))
+    return MarketCoverage(market, reachable=True, days_by_year=count_days_by_year(timestamps))

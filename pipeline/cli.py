@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+import time
 
 import httpx
 import polars as pl
@@ -166,64 +167,100 @@ def cmd_report(_: argparse.Namespace) -> int:
     return 0
 
 
+def _list_captures(market: str, since: int, timeout: float) -> list[str]:
+    """Capture timestamps for one market, retrying because CDX throttles under load.
+
+    Failure raises. An earlier version made two CDX calls and read the second one's
+    throttled empty body as "nothing archived", then wrote an empty chart file over good
+    data — a service failure wearing the costume of a finding.
+    """
+    last: Exception | None = None
+    with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as client:
+        for attempt in range(4):
+            try:
+                response = client.get(
+                    wayback.CDX,
+                    params={
+                        "url": backfill.KWORB.format(market=market),
+                        "output": "json",
+                        "fl": "timestamp",
+                        "collapse": "timestamp:8",
+                        "from": str(since),
+                        "limit": "100000",
+                    },
+                    timeout=timeout,
+                )
+                return wayback.parse_snapshot_listing(
+                    response.text, status_code=response.status_code
+                )
+            except (wayback.CdxUnavailable, httpx.HTTPError) as exc:
+                last = exc
+                logging.getLogger("backfill").warning(
+                    "CDX attempt %d for %s failed: %s", attempt + 1, market, exc
+                )
+                time.sleep(5 * (attempt + 1))
+    raise wayback.CdxUnavailable(f"{market}: {last}")
+
+
 def cmd_backfill(args: argparse.Namespace) -> int:
     """Rebuild one market's streaming chart history from Internet Archive captures."""
     paths.ensure_dirs()
     market = args.market
     source = "kworb_wayback"
+    out = paths.NORMALIZED / f"spotify_daily_{market}.parquet"
 
-    with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as probe:
-        coverage = wayback.probe_market(probe, market, timeout=args.timeout)
-    if not coverage.reachable:
-        raise SystemExit(f"CDX unreachable for {market}: {coverage.detail}")
+    try:
+        timestamps = _list_captures(market, args.since, args.timeout)
+    except wayback.CdxUnavailable as exc:
+        print(f"{market}: SKIPPED — {exc}")
+        return 1
 
-    with httpx.Client(headers={"User-Agent": runner.USER_AGENT}, follow_redirects=True) as probe:
-        listing = probe.get(
-            wayback.CDX,
-            params={
-                "url": backfill.KWORB.format(market=market),
-                "output": "json",
-                "fl": "timestamp",
-                "collapse": "timestamp:8",
-                "from": str(args.since),
-                "limit": "100000",
-            },
-            timeout=args.timeout,
-        )
-    timestamps = [row[0] for row in listing.json()[1:]] if listing.text.strip() else []
     if args.limit:
         timestamps = timestamps[: args.limit]
     print(f"{market}: {len(timestamps)} captures to fetch")
+    if not timestamps:
+        print(f"{market}: nothing archived; leaving {out.name} untouched")
+        return 0
 
     frames = []
+    skipped = 0
     with Fetcher(min_interval=2.0) as fetcher:
         for index, timestamp in enumerate(timestamps, start=1):
-            result = fetcher.fetch(
-                source, f"{market}/{timestamp}", backfill.snapshot_url(market, timestamp)
-            )
-            if not result.ok:
-                continue
-            entry = result.entry or fetcher.manifest.latest(source, f"{market}/{timestamp}")
-            if entry is None:
+            key = f"{market}/{timestamp}"
+            result = fetcher.fetch(source, key, backfill.snapshot_url(market, timestamp))
+            entry = result.entry or fetcher.manifest.latest(source, key)
+            if not result.ok or entry is None:
+                skipped += 1
                 continue
             try:
                 html = store.read_blob(source, entry.sha256, ".html").decode("utf-8", "replace")
                 frame = kworb.parse(html, market=market)
             except kworb.ChartDateMissing:
-                continue  # partial capture; the audit expects some of these
+                skipped += 1  # partial capture; expected for some fraction
+                continue
             except Exception as exc:
-                logging.getLogger("backfill").warning("%s: %s", timestamp, exc)
+                skipped += 1
+                logging.getLogger("backfill").warning("%s %s: %s", market, timestamp, exc)
                 continue
             frames.append(frame.with_columns(pl.lit(timestamp).alias("capture_timestamp")))
             if index % 25 == 0:
-                logging.getLogger("backfill").info("%s: %d/%d", market, index, len(timestamps))
+                logging.getLogger("backfill").info(
+                    "%s: %d/%d captures, %d usable", market, index, len(timestamps), len(frames)
+                )
         fetcher.save()
 
     charts = backfill.reduce_captures(frames)
-    out = paths.NORMALIZED / f"spotify_daily_{market}.parquet"
+    if charts.height == 0:
+        # Every capture failed. That is a fetching problem, not an empty market, and
+        # overwriting a good file with it would destroy work and look like a result.
+        print(f"{market}: no usable captures from {len(timestamps)} tried; {out.name} untouched")
+        return 1
+
     charts.write_parquet(out)
-    days = charts["date"].n_unique() if charts.height else 0
-    print(f"{market}: {days} chart days, {charts.height:,} rows -> {out}")
+    print(
+        f"{market}: {charts['date'].n_unique()} chart days, {charts.height:,} rows "
+        f"({skipped} captures unusable) -> {out}"
+    )
     return 0
 
 

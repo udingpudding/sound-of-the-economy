@@ -81,3 +81,48 @@ def test_snapshot_url_requests_the_original_bytes() -> None:
     url = backfill.snapshot_url("us", "20220301164510")
     assert "20220301164510id_/" in url
     assert url.endswith("kworb.net/spotify/country/us_daily.html")
+
+
+# -- CDX listing failures ----------------------------------------------------------
+#
+# Added after the first full run reported "us: 0 captures to fetch" and wrote an empty
+# parquet over good data. The CDX API had rate-limited the second of two calls, and an
+# empty body was read as "nothing archived". That is the same mistake the audit was written
+# to prevent — an unreachable service answering a question it never actually answered.
+
+
+def test_empty_listing_body_is_refused_not_read_as_zero() -> None:
+    import pytest
+
+    from pipeline.audit import wayback
+
+    with pytest.raises(wayback.CdxUnavailable):
+        wayback.parse_snapshot_listing("", status_code=200)
+
+
+def test_non_200_listing_is_refused() -> None:
+    import pytest
+
+    from pipeline.audit import wayback
+
+    with pytest.raises(wayback.CdxUnavailable):
+        wayback.parse_snapshot_listing("[]", status_code=504)
+
+
+def test_a_genuine_empty_result_is_distinguishable() -> None:
+    """CDX answers a real 'nothing archived here' with a header row and no data rows. That
+    is a fact (it is Sri Lanka's answer) and must be readable as an empty list, unlike a
+    truncated or throttled response."""
+    from pipeline.audit import wayback
+
+    assert wayback.parse_snapshot_listing('[["timestamp"]]', status_code=200) == []
+
+
+def test_reads_timestamps_from_a_listing() -> None:
+    from pipeline.audit import wayback
+
+    body = '[["timestamp"],["20220301164510"],["20220302091326"]]'
+    assert wayback.parse_snapshot_listing(body, status_code=200) == [
+        "20220301164510",
+        "20220302091326",
+    ]
