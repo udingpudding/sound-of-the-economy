@@ -63,8 +63,7 @@ def accented_click_track(
     bpm: float, seconds: float = 10.0, sr: int = 22050, accent: float = 2.0
 ) -> np.ndarray:
     """Clicks at the beat interval, with every other click louder — a plain model of a
-    backbeat or a chord change landing on alternate beats, the two-beat "bar-ish" grouping
-    that a fixed prior cannot generalise past.
+    backbeat or a chord change landing on alternate beats.
 
     The autocorrelation's single tallest sample often sits at the *accent's* own period
     (double the beat) rather than at the beat itself: that lag catches two loud clicks
@@ -87,11 +86,30 @@ def accented_click_track(
 
 @pytest.mark.parametrize("bpm,accent", [(155.0, 2.0), (165.0, 1.8)])
 def test_recovers_the_beat_when_the_backbeat_outshines_it(bpm: float, accent: float) -> None:
-    """The true beat's own harmonic family (its multiples) includes the loud accent peaks
-    as a subset, so it should out-score the accent's own coarser family — which does not
-    reach back down to the quieter, off-accent beat. This is the mechanism that replaces
-    the fixed 120 BPM prior: it fixed exactly these two bpm/accent combinations while the
-    prior-based selector reported roughly half of each."""
+    """Peak-mass smoothing plus the harmonic-family score, combined with the restored
+    log-normal prior, correctly recover the beat for these two bpm/accent combinations —
+    the pre-task-1 code (raw ACF times the prior alone, no smoothing, no family score)
+    reported roughly half of each here, and so did the family score alone (task-1-fix-1
+    found family-alone makes an octave error on 42% of real, held-out tracks). Note this is
+    NOT because the beat's harmonic family is a superset of the accent's coarser one — that
+    argument is false in general (see ``_harmonic_family_score``'s docstring) — it is these
+    specific two constructions where the combination happens to land on the true tempo."""
+    got = audio.estimate_tempo(accented_click_track(bpm, accent=accent), sr=22050)
+    assert got == pytest.approx(bpm, rel=0.06)
+
+
+@pytest.mark.parametrize("bpm,accent", [(160.0, 2.0), (165.0, 2.0)])
+def test_the_prior_recovers_the_beat_when_family_score_alone_prefers_half_tempo(
+    bpm: float, accent: float
+) -> None:
+    """Pins the fix in task-1-fix-1: on a 196-track real corpus, harmonic-family score
+    alone (no prior) made an octave error on 42% of held-out tracks, against 8% for the
+    old prior-based code — because, contra the argument this module's docstring used to
+    make, a half-tempo candidate's own multiples are not a subset of the true beat's; they
+    routinely land on metrically strong positions and out-score it. This construction
+    reproduces that failure directly and pins its fix: without the log-normal prior,
+    estimate_tempo reports roughly half of bpm here (verified before this fix landed);
+    with it restored and multiplied into the family score, it recovers the true tempo."""
     got = audio.estimate_tempo(accented_click_track(bpm, accent=accent), sr=22050)
     assert got == pytest.approx(bpm, rel=0.06)
 
