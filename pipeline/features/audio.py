@@ -138,8 +138,8 @@ def estimate_tempo(y: np.ndarray, sr: int = TARGET_SR) -> float | None:
         return None
 
     frame_rate = sr / HOP
-    min_lag = max(1, int(round(frame_rate * 60.0 / MAX_BPM)))
-    max_lag = min(correlation.size - 1, int(round(frame_rate * 60.0 / MIN_BPM)))
+    min_lag = max(1, round(frame_rate * 60.0 / MAX_BPM))
+    max_lag = min(correlation.size - 1, round(frame_rate * 60.0 / MIN_BPM))
     if max_lag <= min_lag:
         return None
 
