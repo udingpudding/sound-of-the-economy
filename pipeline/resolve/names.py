@@ -107,6 +107,14 @@ _EDITION_SUFFIX_RE = re.compile(
     re.VERBOSE,
 )
 
+#: A trailing "(feat. X)" / "[featuring X]" / "(with X)" on a *title*. The featured artist
+#: migrates between the artist field and the title depending on which service you ask, so
+#: for matching purposes it belongs to neither.
+_TITLE_FEATURE_RE = re.compile(
+    r"\s*[\(\[]\s*(?:feat\.?|featuring|ft\.?|with)\s[^)\]]*[\)\]]\s*$",
+    re.IGNORECASE,
+)
+
 _PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
 #: Apostrophes are deleted rather than replaced with a space. "Ain't" must normalise to
 #: "aint" so it agrees with a source that dropped the apostrophe; turning it into "ain t"
@@ -139,7 +147,8 @@ def _strip_edition_suffixes(value: str) -> str:
 
 def normalize_for_match(value: str) -> str:
     """Reduce a title or artist to a comparable core."""
-    without_edition = _strip_edition_suffixes(value)
+    without_feature = _TITLE_FEATURE_RE.sub("", value).strip()
+    without_edition = _strip_edition_suffixes(without_feature)
     deapostrophised = _APOSTROPHE_RE.sub("", without_edition)
     folded = _PUNCT_RE.sub(" ", deapostrophised.casefold())
     collapsed = " ".join(folded.split())
@@ -163,3 +172,19 @@ def matches(expected: str, candidate: str) -> bool:
         return False
 
     return normalize_for_match(expected) == normalize_for_match(candidate)
+
+
+def artist_matches(expected: str, candidate: str) -> bool:
+    """Whether two artist credits describe the same act, ignoring how features are spelled.
+
+    Billboard says "Lil Wayne Featuring Drake"; MusicBrainz says "Lil Wayne feat. Drake";
+    Deezer frequently says "Lil Wayne". Comparing full credit strings treats those as three
+    different artists, which is what made the first audit run report modern coverage
+    collapsing — collaborations are rare in 1965 and everywhere by 2015, so the mismatch
+    imitated a historical trend.
+
+    Comparing lead acts is a genuine relaxation, so the guard rails still apply: "Lil Wayne
+    Featuring Drake" and "Drake" remain different, because Drake is not the lead act on that
+    record and its features are not his.
+    """
+    return matches(primary_artist(expected), primary_artist(candidate))

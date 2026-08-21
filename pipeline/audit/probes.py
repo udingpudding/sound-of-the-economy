@@ -57,7 +57,7 @@ def mb_candidates(
 
         if not names.matches(title, recording.get("title") or ""):
             continue
-        if not names.matches(artist, credits[0].get("name") or ""):
+        if not names.artist_matches(artist, credits[0].get("name") or ""):
             continue
 
         out.append(recording["id"])
@@ -75,7 +75,7 @@ def deezer_pick(payload: dict[str, Any], *, artist: str, title: str) -> DeezerHi
     for track in payload.get("data") or []:
         if not names.matches(title, track.get("title") or ""):
             continue
-        if not names.matches(artist, (track.get("artist") or {}).get("name") or ""):
+        if not names.artist_matches(artist, (track.get("artist") or {}).get("name") or ""):
             continue
 
         # An ISRC establishes identity; a preview is what audio features are computed from.
@@ -95,7 +95,7 @@ def lrclib_has_lyrics(payload: list[dict[str, Any]], *, artist: str, title: str)
     for entry in payload or []:
         if not names.matches(title, entry.get("trackName") or ""):
             continue
-        if not names.matches(artist, entry.get("artistName") or ""):
+        if not names.artist_matches(artist, entry.get("artistName") or ""):
             continue
         if entry.get("instrumental"):
             return False

@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import polars as pl
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from pipeline.audit import cache, probes
 
@@ -29,7 +30,7 @@ USER_AGENT = (
 #: MusicBrainz asks for at most one request per second, per their rate-limiting policy.
 #: The margin is deliberate: their limiter is a hard 503 and a run that trips it wastes
 #: more time than the margin ever costs.
-MB_INTERVAL = 1.15
+MB_INTERVAL = 1.25
 
 #: Everything else gets a lighter touch. Deezer's documented ceiling is ~50 requests per
 #: five seconds; this stays an order of magnitude under it.
@@ -57,6 +58,10 @@ class Verdict:
         """Whether the track could be pinned to a MusicBrainz recording at all. Everything
         downstream of identity depends on this, so it is reported as its own rate."""
         return self.mbid is not None
+
+
+class Throttled(Exception):
+    """The service asked us to slow down. Worth waiting for, unlike a 404."""
 
 
 class Client:
@@ -99,12 +104,13 @@ class Client:
         if self._store.has(namespace, key):
             return self._store.get(namespace, key)
 
-        self._wait(namespace, interval)
         try:
-            response = self._http.get(url, params=params)
+            response = self._get_with_retry(namespace, url, params, interval)
         except httpx.HTTPError as exc:
             # Not cached: a transport failure is about the network, not about the song, and
             # caching it would bake a transient outage into the published coverage figure.
+            raise RuntimeError(f"{namespace}: {exc}") from exc
+        except Throttled as exc:
             raise RuntimeError(f"{namespace}: {exc}") from exc
 
         if response.status_code == 404:
@@ -116,6 +122,27 @@ class Client:
 
         self._store.put(namespace, key, payload)
         return payload
+
+    @retry(
+        retry=retry_if_exception_type((Throttled, httpx.TimeoutException, httpx.TransportError)),
+        wait=wait_exponential(multiplier=2, min=2, max=45),
+        stop=stop_after_attempt(4),
+        reraise=True,
+    )
+    def _get_with_retry(
+        self, namespace: str, url: str, params: dict[str, Any] | None, interval: float
+    ) -> httpx.Response:
+        """One request, backing off when the service pushes back.
+
+        MusicBrainz answers a burst with 503 even when the average rate is inside its
+        published limit. Without this the first audit run lost 94 of 480 tracks to
+        throttling and reported the losses as missing data.
+        """
+        self._wait(namespace, interval)
+        response = self._http.get(url, params=params)
+        if response.status_code in (429, 503) or response.status_code >= 500:
+            raise Throttled(f"HTTP {response.status_code}")
+        return response
 
     def musicbrainz_search(self, artist: str, title: str) -> dict[str, Any]:
         from pipeline.resolve import names

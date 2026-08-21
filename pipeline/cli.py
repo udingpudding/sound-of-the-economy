@@ -19,7 +19,7 @@ import polars as pl
 from pipeline import paths
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import billboard
-from pipeline.audit import cache, runner, sampling, wayback
+from pipeline.audit import cache, report, runner, sampling, wayback
 
 
 def _configure_logging() -> None:
@@ -122,6 +122,49 @@ def cmd_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(_: argparse.Namespace) -> int:
+    """Assemble the Phase 0 findings into docs/data-availability.md."""
+    coverage_path = paths.PUBLIC / "coverage.parquet"
+    wayback_path = paths.PUBLIC / "wayback_coverage.parquet"
+    for path in (coverage_path, wayback_path):
+        if not path.exists():
+            raise SystemExit(f"missing {path} — run the coverage and wayback commands first")
+
+    verdicts = pl.read_parquet(coverage_path)
+    summary = report.summarise(verdicts)
+
+    resolution = report.distil_resolution(verdicts)
+    resolution.write_parquet(paths.PUBLIC / "resolution.parquet")
+
+    chart = _load_billboard()
+    distinct_tracks = chart.select(pl.struct("artist", "title").n_unique()).item()
+    body = [
+        "## Chart spine\n",
+        f"- **Rows:** {chart.height:,}",
+        f"- **Weeks:** {chart['date'].n_unique():,} "
+        f"({chart['date'].min()} to {chart['date'].max()})",
+        f"- **Distinct tracks:** {distinct_tracks:,}\n",
+        "## Feature coverage by decade\n",
+        "Unweighted counts every distinct song equally. Weighted counts each song by its",
+        "weeks on chart, which is what the index is actually computed over.\n",
+        report.render_coverage_table(summary),
+        "\n## Streaming chart backfill via the Internet Archive\n",
+        report.render_wayback_table(pl.read_parquet(wayback_path)),
+    ]
+
+    out = paths.DOCS / "data-availability.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    existing = out.read_text(encoding="utf-8") if out.exists() else ""
+    marker = "<!-- generated:begin -->"
+    prose = existing.split(marker)[0] if marker in existing else "# Data availability audit\n\n"
+    out.write_text(prose + marker + "\n\n" + "\n".join(body), encoding="utf-8")
+
+    print(summary)
+    print(f"\nwrote {out}")
+    print(f"wrote {paths.PUBLIC / 'resolution.parquet'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
@@ -142,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--per-decade", type=int, default=60)
     p.add_argument("--seed", type=int, default=20260821)
     p.set_defaults(func=cmd_coverage)
+
+    p = sub.add_parser("report", help="write docs/data-availability.md")
+    p.set_defaults(func=cmd_report)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

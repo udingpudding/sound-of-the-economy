@@ -70,3 +70,41 @@ def test_artist_matching_tolerates_the_definite_article() -> None:
 def test_artist_matching_still_rejects_a_different_act() -> None:
     assert not names.matches("The Beatles", "The Beach Boys")
     assert not names.matches("Drake", "Drake Bell")
+
+
+# -- Collaboration credits ---------------------------------------------------------
+#
+# Added after the first audit run reported coverage falling from 93% in the 1970s to 60%
+# in the 2010s. That looked like a fact about databases and was a fact about this file:
+# every unresolved modern track was a collaboration, because chart credits and MusicBrainz
+# credits spell the same partnership differently. Collaborations are rare in 1965 and
+# ubiquitous by 2015, so the bug wore the shape of a historical trend.
+
+
+def test_artist_matching_ignores_how_a_feature_is_spelled() -> None:
+    """Billboard writes "Lil Wayne Featuring Drake"; MusicBrainz writes "Lil Wayne feat.
+    Drake"; Deezer often writes just "Lil Wayne". All three are the same record."""
+    assert names.artist_matches("Lil Wayne Featuring Drake", "Lil Wayne feat. Drake")
+    assert names.artist_matches("Lil Wayne Featuring Drake", "Lil Wayne")
+    assert names.artist_matches("Martin Garrix Featuring Khalid", "Martin Garrix feat. Khalid")
+    assert names.artist_matches("Santana With Rob Thomas", "Santana feat. Rob Thomas")
+
+
+def test_artist_matching_still_separates_genuinely_different_acts() -> None:
+    """Relaxing the comparison must not make everything match everything."""
+    assert not names.artist_matches("Lil Wayne Featuring Drake", "Drake")
+    assert not names.artist_matches("The Beatles", "The Beach Boys")
+    assert not names.artist_matches("Drake", "Drake Bell")
+
+
+def test_titles_ignore_a_trailing_feature_credit() -> None:
+    """The featured artist migrates between the artist field and the title depending on the
+    source. "Ocean" and "Ocean (feat. Khalid)" are one recording."""
+    assert names.matches("Ocean", "Ocean (feat. Khalid)")
+    assert names.matches("Ocean", "Ocean (featuring Khalid)")
+    assert names.matches("Bugatti", "Bugatti [feat. Future & Rick Ross]")
+
+
+def test_a_feature_credit_does_not_make_different_songs_equal() -> None:
+    assert not names.matches("Ocean", "Oceans (feat. Khalid)")
+    assert not names.matches("Stay", "Stay With Me (feat. Someone)")
