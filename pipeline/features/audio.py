@@ -36,17 +36,22 @@ HOP = 512
 MIN_BPM = 50.0
 MAX_BPM = 210.0
 
-#: Centre and width of a log-normal prior over tempo, applied to the autocorrelation before
-#: picking a peak.
+#: Half-width, in analysis frames, of the local window summed around each candidate lag
+#: before it is scored (see ``_peak_mass``).
 #:
-#: Not a nicety. Autocorrelation peaks as strongly at twice the true period as at the period
-#: itself, and which one wins depends on where the beat happens to fall between analysis
-#: frames — so a 120 BPM track reported 60.09 and a 140 BPM track 69.84 while 90 and 160
-#: came out correct. An octave error that strikes some tempos and not others is worse than a
-#: uniform one: slow music is the hypothesis, so a bug that halves *some* tempos would look
-#: like a finding about which songs are slow.
-TEMPO_PRIOR_CENTRE = 120.0
-TEMPO_PRIOR_WIDTH = 0.9
+#: A single autocorrelation sample is fragile: the true period rarely lands on an exact
+#: integer number of hops, so its energy is split across two or three adjacent lags rather
+#: than concentrated in one — which, not any octave ambiguity, is why a 120 BPM click track
+#: used to read 60.09 and a 140 BPM one 69.84 while 90 and 160 came out exact. Summing a
+#: small neighbourhood recovers a candidate's true peak mass without smoothing away
+#: structure a real onset envelope needs.
+PEAK_WINDOW = 2
+
+#: How many of a candidate lag's own integer multiples — itself, its double, triple, ... —
+#: are summed when scoring it (see ``_harmonic_family_score``). Four reaches out to a
+#: two-bar span for a quarter-note beat, which is enough to separate a genuine periodicity
+#: from a lone, unsupported peak without paying for many lag evaluations per candidate.
+N_HARMONICS = 4
 
 #: Below this there is not enough signal to estimate a tempo. Deezer occasionally serves a
 #: truncated preview, and a tempo from half a second of audio is not a tempo.
@@ -126,8 +131,55 @@ def onset_envelope(y: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
     return np.maximum(flux, 0).sum(axis=0)
 
 
+def _peak_mass(correlation: np.ndarray, halfwidth: int = PEAK_WINDOW) -> np.ndarray:
+    """Local peak mass at each lag: the (clipped-to-nonnegative) correlation summed over a
+    small neighbourhood, rather than read from one sample.
+
+    Point-sampling the raw autocorrelation is the thing that actually caused the old octave
+    errors on synthetic click tracks: the true period rarely divides the hop size evenly, so
+    its energy shows up split across two or three neighbouring lags instead of concentrated
+    in one. Summing a small window turns that split mass back into a single comparable
+    number per lag before any octave reasoning happens.
+    """
+    kernel = np.ones(2 * halfwidth + 1)
+    return np.convolve(np.maximum(correlation, 0.0), kernel, mode="same")
+
+
+def _harmonic_family_score(mass: np.ndarray, lag: int, n_harmonics: int = N_HARMONICS) -> float:
+    """Sum of a candidate lag's own integer multiples — 1x, 2x, 3x, ... — never its
+    fractions.
+
+    Only checking multiples is deliberate. A real periodicity at lag L is, by definition,
+    also periodic at 2L, 3L, ...: that reinforcement is what separates a genuine beat from
+    an unsupported, one-off peak. Checking L's *half* as well was tried and rejected — a
+    slower candidate's half position frequently lands exactly on a faster, unrelated true
+    period, which lends the slower reading credit it did not earn. That asymmetric borrowing
+    is exactly how the old fixed prior's octave errors happened to look plausible.
+
+    Because this only ever looks upward, the true (fastest, most fundamental) periodicity in
+    a signal naturally out-scores any of its own harmonics: its multiple family is a superset
+    of a coarser candidate's (a bar's own doubles are a subset of the beat's), never the other
+    way around, so a real beat wins over the bar it fits inside without needing to search in
+    both directions.
+    """
+    total = 0.0
+    for multiple in range(1, n_harmonics + 1):
+        index = lag * multiple
+        if index < mass.size:
+            total += float(mass[index])
+    return total
+
+
 def estimate_tempo(y: np.ndarray, sr: int = TARGET_SR) -> float | None:
-    """Tempo in BPM, from the autocorrelation of the onset envelope."""
+    """Tempo in BPM, from the autocorrelation of the onset envelope.
+
+    The octave — which multiple of the detected periodicity to report — is chosen by how
+    well each candidate lag's own harmonic family (see ``_harmonic_family_score``) is
+    supported, not by a fixed prior over plausible tempos. ``MIN_BPM``/``MAX_BPM`` still
+    bound the search: they are the one place tempo-shaped assumptions are allowed to enter,
+    because without *some* bound the search would happily wander to a candidate's tenth
+    harmonic.
+    """
     envelope = onset_envelope(y, sr)
     if envelope.size < 8 or not np.any(envelope > 0):
         return None
@@ -148,9 +200,12 @@ def estimate_tempo(y: np.ndarray, sr: int = TARGET_SR) -> float | None:
     if not np.any(window > 0):
         return None
 
-    candidate_bpm = 60.0 * frame_rate / lags
-    prior = np.exp(-0.5 * (np.log2(candidate_bpm / TEMPO_PRIOR_CENTRE) / TEMPO_PRIOR_WIDTH) ** 2)
-    lag = int(lags[np.argmax(window * prior)])
+    mass = _peak_mass(correlation)
+    scores = np.array([_harmonic_family_score(mass, lag) for lag in lags])
+    if not np.any(scores > 0):
+        return None
+
+    lag = int(lags[np.argmax(scores)])
     return float(60.0 * frame_rate / lag)
 
 

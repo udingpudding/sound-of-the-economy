@@ -32,9 +32,8 @@ DEFAULT_AUDIO_FEATURES = paths.NORMALIZED / "audio_features.parquet"
 DEFAULT_TRACK_FEATURES = paths.NORMALIZED / "track_features.parquet"
 
 #: Tolerance for calling a ratio "exactly half or double" rather than a generic miss. Wide
-#: enough to catch the octave error the tempo prior produces (which is exact up to frame
-#: quantisation), tight enough that a merely-wrong-by-13%-reading doesn't count as an octave
-#: error it isn't.
+#: enough to catch a genuine octave error (exact up to frame quantisation), tight enough
+#: that a merely-wrong-by-13%-reading doesn't count as an octave error it isn't.
 OCTAVE_TOLERANCE = 0.02
 
 #: A reading counts as agreeing with Spotify's if it is within this fraction of it.
@@ -106,7 +105,7 @@ def calibrate_tempo(joined: pl.DataFrame) -> TempoCalibration:
     three ways and sum to 1: an agreeing reading, a clean octave error, or neither. The
     octave-folded correlation answers "is the periodicity right, independent of which
     multiple of it got reported" — the diagnostic that showed the old prior-based selector
-    was finding the beat but picking the wrong multiple of it.
+    was finding the right periodicity but picking the wrong multiple of it.
     """
     ours = joined["tempo_bpm"].to_numpy().astype(np.float64)
     theirs = joined["tempo"].to_numpy().astype(np.float64)
@@ -116,9 +115,14 @@ def calibrate_tempo(joined: pl.DataFrame) -> TempoCalibration:
 
     if n == 0:
         nan = float("nan")
-        return TempoCalibration(n=0, raw_correlation=nan, within_5pct=nan,
-                                 half_or_double_share=nan, neither_share=nan,
-                                 octave_folded_correlation=nan)
+        return TempoCalibration(
+            n=0,
+            raw_correlation=nan,
+            within_5pct=nan,
+            half_or_double_share=nan,
+            neither_share=nan,
+            octave_folded_correlation=nan,
+        )
 
     ratio = ours / theirs
     within_5pct = np.abs(ratio - 1.0) <= AGREEMENT_TOLERANCE
@@ -152,8 +156,13 @@ def calibrate_mode(joined: pl.DataFrame) -> ModeCalibration:
     n = frame.height
     if n == 0:
         nan = float("nan")
-        return ModeCalibration(n=0, agreement=nan, baseline_majority_share=nan,
-                                our_major_share=nan, spotify_major_share=nan)
+        return ModeCalibration(
+            n=0,
+            agreement=nan,
+            baseline_majority_share=nan,
+            our_major_share=nan,
+            spotify_major_share=nan,
+        )
 
     our_major = frame["ours"] == "major"
     their_major = frame["theirs"] == 1

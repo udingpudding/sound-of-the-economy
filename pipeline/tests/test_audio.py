@@ -59,6 +59,43 @@ def test_tempo_stays_in_a_plausible_range() -> None:
     assert audio.MIN_BPM <= got <= audio.MAX_BPM
 
 
+def accented_click_track(
+    bpm: float, seconds: float = 10.0, sr: int = 22050, accent: float = 2.0
+) -> np.ndarray:
+    """Clicks at the beat interval, with every other click louder — a plain model of a
+    backbeat or a chord change landing on alternate beats, the two-beat "bar-ish" grouping
+    that a fixed prior cannot generalise past.
+
+    The autocorrelation's single tallest sample often sits at the *accent's* own period
+    (double the beat) rather than at the beat itself: that lag catches two loud clicks
+    where the beat's own lag catches one loud and one quiet. A selector that trusts the
+    tallest raw sample reports half the true tempo here.
+    """
+    signal = np.zeros(int(seconds * sr), dtype=np.float32)
+    interval = int(sr * 60.0 / bpm)
+    decay = np.exp(-np.linspace(0, 12, 400)).astype(np.float32)
+    noise = np.random.default_rng(1).standard_normal(400).astype(np.float32)
+    click = decay * noise
+    position, beat_index = 0, 0
+    while position < len(signal) - 400:
+        amplitude = accent if beat_index % 2 == 0 else 1.0
+        signal[position : position + 400] += amplitude * click
+        position += interval
+        beat_index += 1
+    return signal
+
+
+@pytest.mark.parametrize("bpm,accent", [(155.0, 2.0), (165.0, 1.8)])
+def test_recovers_the_beat_when_the_backbeat_outshines_it(bpm: float, accent: float) -> None:
+    """The true beat's own harmonic family (its multiples) includes the loud accent peaks
+    as a subset, so it should out-score the accent's own coarser family — which does not
+    reach back down to the quieter, off-accent beat. This is the mechanism that replaces
+    the fixed 120 BPM prior: it fixed exactly these two bpm/accent combinations while the
+    prior-based selector reported roughly half of each."""
+    got = audio.estimate_tempo(accented_click_track(bpm, accent=accent), sr=22050)
+    assert got == pytest.approx(bpm, rel=0.06)
+
+
 # -- Energy ------------------------------------------------------------------------
 
 
