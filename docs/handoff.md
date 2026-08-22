@@ -295,9 +295,13 @@ smaller.
 
 ### Known-open, in rough value order
 
-1. **ARS and UAH have no macro covariate at all.** Argentina and Ukraine are the strongest
-   natural experiments in the panel and currently contribute no identification. Central-bank
-   series exist; neither is wired. `docs/macro-coverage.md` records what was checked.
+1. ~~ARS and UAH have no macro covariate at all.~~ **Closed.** Both central banks serve
+   keyless daily USD rates over the full window — NBU in one request, BCRA paged. Argentina
+   now carries 275 market-weeks with chart concentration and FX together, Ukraine 115. Both
+   are administered rates, so they measure posted policy rather than felt price; what they
+   capture exactly is the devaluation timing an event study needs. The primary specification
+   is unaffected, since it runs on unemployment. See `docs/macro-coverage.md`, including the
+   NBU publication-frequency trap that was nearly shipped. `docs/macro-coverage.md` records what was checked.
 2. **Two audio defects**, both recorded in `docs/calibration.md` with two failed fixes each
    for the chroma one: nothing resamples (production 44.1 kHz, tests 22.05 kHz), and chroma's
    linear-frequency grid gives pitch class A three times C#'s share of bins. Tempo is usable

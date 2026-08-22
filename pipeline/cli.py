@@ -24,7 +24,7 @@ from pipeline import atomic, paths
 from pipeline.analysis import panel as analysis_panel
 from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
-from pipeline.archive.sources import backfill, billboard, fx, kaggle, kworb, oecd
+from pipeline.archive.sources import backfill, billboard, centralbank, fx, kaggle, kworb, oecd
 from pipeline.audit import cache, report, runner, sampling, wayback
 from pipeline.features import calibrate, crawl_audio, metadata, release_dates
 from pipeline.resolve import crawl
@@ -528,12 +528,58 @@ def _fetch_fx(start: str) -> None:
         frames.append(fx.parse_rates(response.json()))
         year += 1
 
+    frames.extend(_fetch_central_banks(first, today))
     rates = fx.with_log_change(pl.concat(frames, how="vertical")) if frames else pl.DataFrame()
     out = paths.NORMALIZED / "macro_fx.parquet"
     atomic.write_parquet(rates, out)
     if rates.height:
         print(f"{rates.height:,} market-days of FX, {rates['market'].n_unique()} markets")
     print(f"wrote {out}")
+
+
+def _fetch_central_banks(first: dt.date, today: dt.date) -> list[pl.DataFrame]:
+    """Argentina and Ukraine, which the ECB reference rates do not carry.
+
+    Kept separate from the ECB fetch because a failure here must not cost the seven markets
+    that one covers: these two endpoints are national rather than pan-European, and an
+    outage at either is a missing country, not a missing panel. Both are administered rates
+    -- see ``centralbank`` for what that does and does not measure.
+    """
+    frames: list[pl.DataFrame] = []
+
+    try:
+        response = httpx.get(centralbank.nbu_url(first, today), timeout=90.0, follow_redirects=True)
+        response.raise_for_status()
+        ua = centralbank.parse_nbu(response.json())
+        frames.append(ua)
+        print(f"{ua.height:,} market-days of FX for UA (National Bank of Ukraine)")
+    except (httpx.HTTPError, ValueError) as error:
+        print(f"  NBU unavailable, Ukraine has no covariate: {error}")
+
+    try:
+        rows: list[pl.DataFrame] = []
+        offset = 0
+        while True:
+            response = httpx.get(
+                centralbank.bcra_url(first, today, offset=offset),
+                timeout=90.0,
+                follow_redirects=True,
+            )
+            response.raise_for_status()
+            page = centralbank.parse_bcra(response.json())
+            rows.append(page)
+            # A short page is the last page. Counting against the advertised total instead
+            # would trust a metadata figure that already disagrees with the rows served.
+            if page.height < centralbank.BCRA_PAGE:
+                break
+            offset += centralbank.BCRA_PAGE
+        ar = pl.concat(rows, how="vertical") if rows else pl.DataFrame([], schema=fx.SCHEMA)
+        frames.append(ar)
+        print(f"{ar.height:,} market-days of FX for AR (Banco Central de la Republica Argentina)")
+    except (httpx.HTTPError, ValueError) as error:
+        print(f"  BCRA unavailable, Argentina has no covariate: {error}")
+
+    return frames
 
 
 def cmd_macro(args: argparse.Namespace) -> int:

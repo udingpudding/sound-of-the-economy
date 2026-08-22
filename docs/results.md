@@ -120,9 +120,12 @@ makes it so.
 
 ## What this does not settle
 
-- **Argentina and Ukraine contribute no identification.** Neither has a wired macro covariate,
-  and both are the sharpest natural experiments the chart data contains. Their absence is the
-  single largest gap between this panel and the study the geography was meant to support.
+- **Argentina and Ukraine contribute no identification *here*.** Neither has an unemployment
+  series, so neither is in the sample above. Both were given a daily FX covariate after this
+  result was computed, which makes them available to the secondary grid but leaves the primary
+  specification untouched: its sample is still 9,200 market-weeks across the same 37 markets,
+  with the same values (HHI sums to 224.902298923, unemployment to 63503.391248 — recorded so
+  a later reader can confirm the sample was not quietly altered under a published number).
 - **One outcome, one covariate.** Tempo and catalog share as outcomes, and consumer confidence
   and daily FX as covariates, are the preregistered secondary grid and have not been run.
   Nothing here licenses a claim about them.
