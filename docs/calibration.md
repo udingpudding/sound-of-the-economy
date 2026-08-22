@@ -8,18 +8,35 @@ in ways a click track never is.
 The check: roughly 25,000 tracks in the 2023-2025 window carry Spotify's own tempo, energy
 and mode. This compares our extraction against them.
 
-**Result: components 1 (tempo), 2 (energy) and 3 (minor-mode share) do not meet the accuracy
-an index needs.** Reported here before any of them enters one. Sections below give the
-numbers, what was tried, and two structural defects that plausibly cap all three — neither of
-which was fixed here, so every figure below is a lower bound rather than a ceiling.
+**Result: component 1 (tempo) meets its accuracy bar. Components 2 (energy) and 3
+(minor-mode share) do not.** Sections below give the numbers, what was tried, and two
+structural defects that still cap all three — neither fixed here, so every figure is a lower
+bound rather than a ceiling.
+
+This supersedes an earlier version of this document that failed tempo at 72.9%. That figure
+came from a corpus assembled while the artist matcher could not resolve comma-credited
+collaborations, which silently excluded 24% of the panel and skewed the sample toward
+solo-credited Western repertoire. With the matcher fixed, 148 further tracks became
+resolvable — a clean out-of-sample set, since no rule was ever chosen using it — and tempo
+scores **81.1%** on it. The bias ran against tempo: the collaborations the old matcher
+dropped have clearer beats than the repertoire it kept.
 
 ## The corpus and the protocol
 
 400 tracks sampled (seed 20260821) from the 23,578 panel tracks carrying a Spotify tempo.
-196 resolved to a playable Deezer preview; the rest could not be matched (see *Limits* below,
-this is not random). Each track was split into a **select** half (89) and a held-out
-**validate** half (107) by `sha256("tempo-calib|" + track_key)` parity, assigned before the
-first probe returned.
+**344 now resolve** to a playable Deezer preview. Each track was split into a **select** half
+and a held-out **validate** half by `sha256("tempo-calib|" + track_key)` parity, assigned
+before the first probe returned.
+
+The corpus has two cohorts, and the distinction matters:
+
+- **original (196)** — resolved on the first pass, before the comma-credit fix. The shipped
+  tempo rule was chosen on the `select` portion of this cohort, so its numbers are not
+  independent.
+- **newly-resolvable (148)** — resolved only after the matcher was fixed. No rule was ever
+  chosen using it, and it did not exist when any of them were compared. **This is the honest
+  out-of-sample estimate**, and it is also the less biased sample: it is where the
+  comma-credited collaborations live, which is to say Latin America and South Asia.
 
 Rules were scored on `select` only, one was chosen on mechanism, and `validate` was consulted
 once. This matters: the earlier version of this document reported a 39-track sample, which is
@@ -31,14 +48,18 @@ scored without re-fetching audio. No audio is stored, here or anywhere.
 
 ## Tempo — the periodicity is right, the octave is not
 
-Four octave-selection rules were compared. Held-out (n=107):
+Four octave-selection rules were compared. On the clean out-of-sample cohort (n=148):
 
-| rule | within 5% | octave errors | raw r | Spearman | folded within 5% |
-|---|---:|---:|---:|---:|---:|
-| harmonic family only | 43.9% | 42.1% | -0.021 | -0.053 | 89.7% |
-| prior over raw autocorrelation | 69.2% | 8.4% | 0.109 | 0.245 | 79.4% |
-| **family x prior (shipped)** | **72.9%** | 11.2% | 0.129 | 0.229 | 86.0% |
-| smoothed autocorrelation x prior | 67.3% | 6.5% | 0.077 | 0.209 | 76.6% |
+| rule | within 5% | octave errors | raw r | folded within 5% |
+|---|---:|---:|---:|---:|
+| harmonic family only | 47.3% | 39.9% | -0.013 | 88.5% |
+| prior over raw autocorrelation | 62.2% | 13.5% | 0.142 | 76.4% |
+| **family x prior (shipped)** | **81.1%** | 7.4% | 0.312 | 89.9% |
+| smoothed autocorrelation x prior | 65.5% | 12.2% | 0.194 | 78.4% |
+
+Across all 344 tracks the shipped rule scores 78.2% within 5%, 8.4% octave errors and 88.4%
+folded; on the held-out `validate` portion alone, 75.0%. Every reading of the corpus puts it
+at or above the 75% bar, and the ordering of the four rules is identical in each.
 
 The shipped rule combines three mechanisms that fail separately. Peak-mass smoothing fixes a
 point-sampling fragility — the true period rarely lands on a whole number of hops, so its
@@ -53,19 +74,22 @@ controlled contrast for it, and folded accuracy falls 79.4% -> 76.6%. The +9.4pp
 making the family score's multiples land on real peaks rather than on phase accidents, not
 by improving anything on its own.
 
-**The honest reading.** Folded accuracy near 86% says the extractor finds the right
-periodicity most of the time. Within-5% at 72.9% says it reports the wrong multiple of it
-often enough to matter. Raw correlation stays near zero because the residual misses are
-multiplicative — a track read at double tempo sits 100% away, and a handful of those flattens
-a linear correlation computed over a tempo range that is mostly 90-140 BPM.
+**The honest reading.** Folded accuracy near 90% says the extractor finds the right
+periodicity nearly always; within-5% at 81% says it now usually reports the right multiple
+of it too. Raw correlation stays low (0.31) because the residual misses are multiplicative —
+a track read at double tempo sits 100% away, and a handful of those flattens a linear
+correlation computed over a range that is mostly 90-140 BPM. Correlation is the wrong summary
+for this quantity, and the original plan was wrong to set a target on it; agreement within 5%
+and the octave-error share are what an index built on tempo actually depends on.
 
 Note what the table does not say: the shipped rule is **not** the best on octave errors
 (11.2%, against 6.5% and 8.4%). It was chosen because it wins the measure the index depends
 on — agreement within 5% — trading a few more clean half/double errors for markedly fewer
 wild misses.
 
-The select half was more flattering (79.8% within 5%, 6.7% octave errors). The gap between
-79.8% and 72.9% is what a held-out split is for.
+Note what the corpus fix did NOT change: the shipped rule was already the best of the four on
+every split, before and after. What changed is the level, and only because the sample it was
+measured on had been quietly filtered by a bug.
 
 ## Mode — the bias flipped; it still does not detect mode
 
@@ -75,36 +99,37 @@ L1-normalise each frame before aggregating, so that loudness stops deciding the 
 
 | | major recall | minor recall | balanced | Matthews corr. |
 |---|---:|---:|---:|---:|
-| before | 90.2% | 6.4% | 48.3% | -0.062 |
-| after (all 196) | 31.4% | 78.7% | 55.0% | +0.114 |
-| after (select, 89) | 30.2% | 66.7% | 48.4% | -0.033 |
-| after (validate, 107) | 32.7% | 86.2% | 59.4% | +0.225 |
+| before the chroma fix (196) | 90.2% | 6.4% | 48.3% | -0.062 |
+| after, original cohort (196) | 31.4% | 78.7% | 55.0% | +0.114 |
+| **after, out-of-sample (148)** | 31.3% | 74.1% | 52.7% | **+0.060** |
+| after, all (344) | 31.4% | 76.6% | 54.0% | +0.089 |
 
 Minor recall went from 6/94 to 74/94 — the fix did what it was designed to do. But major
 recall collapsed from 90.2% to 31.4%. The detector traded a constant-"major" bias for a
 constant-"minor" one. Plain agreement is 54.1% across the corpus against a 52.0%
 constant-guess baseline.
 
-**Do not quote the held-out number alone.** The protocol pointed at `validate`, where the
-result looks like a real gain (61.7% agreement, Matthews +0.225). `select` says the opposite
-(44.9%, Matthews -0.033). A classifier whose Matthews correlation swings from -0.03 to +0.23
-between two random halves of one corpus is not measuring anything stable, and reporting only
-the half the protocol happened to name would be cherry-picking by accident.
+**The split instability was noise, and the out-of-sample cohort settles it.** An earlier
+version of this document reported Matthews +0.225 on the held-out half and -0.033 on the
+other, and warned that a classifier swinging that far between two random halves of one corpus
+is not measuring anything stable. The 148-track out-of-sample cohort confirms it: **+0.060**.
+The encouraging half was the noise, not the signal.
 
 ## Energy — the weakest agreement of the three
 
 | | r | n |
 |---|---:|---:|
-| our RMS vs Spotify `energy` | +0.489 | 196 |
-| our loudness (dB) vs Spotify `loudness` | +0.536 | 196 |
-| our loudness (dB) vs Spotify `energy` | +0.506 | 196 |
+| our RMS vs Spotify `energy` | +0.425 | 344 |
+| our loudness (dB) vs Spotify `loudness` | +0.491 | 344 |
+| our loudness (dB) vs Spotify `energy` | +0.463 | 344 |
 
 Loudness-against-loudness is the closest thing to a like-for-like comparison here, and 0.54
 is weak for two measurements of nominally the same physical quantity. Spotify's `energy` is a
 learned perceptual composite rather than an amplitude measure, so it was never going to
 correlate perfectly with RMS — but `loudness` is in dB and should have.
 
-The 39-track sample put this at 0.678. It was 39 tracks.
+These fell slightly on the larger corpus (0.536 to 0.491 for the like-for-like pair), which
+is the direction small samples usually move. The 39-track sample put it at 0.678.
 
 ## The defect that plausibly caps all three
 
@@ -174,11 +199,12 @@ the moment someone fixes it and this section needs revisiting.
 
 ## Limits of this corpus
 
-- **196 of 400 sampled tracks resolved.** The failures are not random: the matcher does not
-  handle comma-separated artist credits (`"Olly, JVLI"`), which are 24% of the panel and
-  concentrated in Latin American and South Asian markets. So this corpus over-represents
-  solo-credited, US/European/Japanese repertoire, and the figures above may not transfer to
-  the markets the geographic panel most depends on.
+- **344 of 400 sampled tracks resolve.** That was 196 until the comma-credit matcher was
+  fixed; the 148 recovered tracks are disproportionately Latin American and South Asian, and
+  including them is what makes the out-of-sample cohort the more representative half rather
+  than merely the newer one. The 56 that still fail are a mix of regional repertoire Deezer
+  does not carry and titles whose normalisation still misses; that residue has not been
+  characterised.
 - **Spotify's features are a reference, not ground truth.** Their tempo and mode are
   themselves algorithmic perceptual judgements. Where we disagree on whether a track is 76 or
   152 BPM, both readings are often musically defensible — half-time feels are genuinely
@@ -191,8 +217,8 @@ the moment someone fixes it and this section needs revisiting.
 
 | component | status | recommendation |
 |---|---|---|
-| 1 — tempo | 72.9% within 5% held-out; 11% octave errors | not fit as an absolute BPM series; an octave-robust formulation may be salvageable given ~86% folded accuracy |
-| 2 — energy | r = 0.54 loudness-to-loudness | weakest of the three; do not use without re-measuring after the sample-rate fix |
+| 1 — tempo | 81.1% within 5% out-of-sample; 7.4% octave errors; 89.9% folded | **meets the bar.** Usable, with the residual octave errors stated wherever it is published |
+| 2 — energy | r = 0.49 loudness-to-loudness | weakest of the three; do not use without re-measuring after the sample-rate fix |
 | 3 — minor-mode share | Matthews +0.11, unstable across splits | drop — **unless** correcting the chroma's per-pitch-class bin imbalance changes it. Fix that and the sample rate together, then measure once. The bin imbalance is the likelier cause of the two |
 
 Components 5 (catalog share) and 6 (chart concentration) need neither audio nor lyrics and

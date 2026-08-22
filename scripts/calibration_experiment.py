@@ -107,15 +107,17 @@ def main() -> None:
     envelopes = np.load(ENVELOPES)
     frame_rate = PRODUCTION_SR / HOP
 
+    original = corpus.filter(pl.col("cohort") == "original").height
+    fresh = corpus.filter(pl.col("cohort") == "newly-resolvable").height
     print(
-        f"corpus: {corpus.height} tracks "
-        f"({corpus.filter(pl.col('split') == 'select').height} select / "
-        f"{corpus.filter(pl.col('split') == 'validate').height} validate)\n"
+        f"corpus: {corpus.height} tracks — {original} original, {fresh} that only became\n"
+        f"resolvable after the comma-credit fix. The second group is a clean out-of-sample\n"
+        f"set: no rule was ever chosen using it.\n"
     )
 
     predictions: dict[str, list[float]] = {}
     truth: list[float] = []
-    splits: list[str] = []
+    groups: list[str] = []
     for row in corpus.iter_rows(named=True):
         key = row["track_key"]
         if key not in envelopes:
@@ -126,13 +128,15 @@ def main() -> None:
         for name, value in picked.items():
             predictions.setdefault(name, []).append(value if value is not None else np.nan)
         truth.append(row["spotify_bpm"])
-        splits.append(row["split"])
+        groups.append("newly-resolvable" if row["cohort"] == "newly-resolvable" else row["split"])
 
     truth_array = np.array(truth)
-    split_array = np.array(splits)
-    for split in ("select", "validate"):
-        mask = split_array == split
-        print(f"TEMPO — {split} (n={int(mask.sum())})")
+    group_array = np.array(groups)
+    for group in ("select", "validate", "newly-resolvable", "all"):
+        mask = np.ones(group_array.size, bool) if group == "all" else group_array == group
+        if not mask.any():
+            continue
+        print(f"TEMPO — {group} (n={int(mask.sum())})")
         print(f"  {'rule':<34}{'within5':>9}{'octave':>9}{'raw r':>9}{'folded':>9}")
         for name, values in predictions.items():
             s = _tempo_scores(np.array(values)[mask], truth_array[mask])
@@ -142,23 +146,30 @@ def main() -> None:
             )
         print()
 
-    mode = corpus.filter(pl.col("mode_after").is_in(["major", "minor"]))
-    print(f"MODE (n={mode.height})")
-    print(f"  {'':<22}{'major rec':>11}{'minor rec':>11}{'balanced':>10}{'MCC':>8}")
-    for label, frame in (
-        ("before, all", mode),
-        ("after, all", mode),
-        ("after, select", mode.filter(pl.col("split") == "select")),
-        ("after, validate", mode.filter(pl.col("split") == "validate")),
-    ):
-        column = "mode_before" if label.startswith("before") else "mode_after"
+    print("MODE")
+    print(f"  {'':<26}{'major rec':>11}{'minor rec':>11}{'balanced':>10}{'MCC':>8}")
+    scored = corpus.filter(pl.col("mode_after").is_in(["major", "minor"]))
+    before = corpus.filter(pl.col("mode_before").is_in(["major", "minor"]))
+    rows = (
+        ("before the chroma fix", before, "mode_before"),
+        ("after, original", scored.filter(pl.col("cohort") == "original"), "mode_after"),
+        (
+            "after, newly-resolvable",
+            scored.filter(pl.col("cohort") == "newly-resolvable"),
+            "mode_after",
+        ),
+        ("after, all", scored, "mode_after"),
+    )
+    for label, frame, column in rows:
+        if not frame.height:
+            continue
         s = _mode_scores(np.array(frame["spotify_mode"] == 1), np.array(frame[column] == "major"))
         print(
-            f"  {label:<22}{s['major_recall']:>10.1%}{s['minor_recall']:>11.1%}"
-            f"{s['balanced']:>10.1%}{s['mcc']:>+8.3f}"
+            f"  {label:<26}{s['major_recall']:>10.1%}{s['minor_recall']:>11.1%}"
+            f"{s['balanced']:>10.1%}{s['mcc']:>+8.3f}  (n={frame.height})"
         )
 
-    print("\nENERGY (n=%d)" % corpus.height)
+    print(f"\nENERGY (n={corpus.height})")
     for label, ours, theirs in (
         ("our RMS vs spotify energy", "our_rms", "spotify_energy"),
         ("our loudness vs spotify loudness", "our_loudness", "spotify_loudness"),
@@ -167,7 +178,7 @@ def main() -> None:
         a = corpus[ours].to_numpy().astype(float)
         b = corpus[theirs].to_numpy().astype(float)
         keep = ~np.isnan(a) & ~np.isnan(b)
-        print(f"  {label:<36}r={np.corrcoef(a[keep], b[keep])[0, 1]:+.3f}")
+        print(f"  {label:<36}r={np.corrcoef(a[keep], b[keep])[0, 1]:+.3f}  (n={int(keep.sum())})")
 
 
 if __name__ == "__main__":
