@@ -60,6 +60,40 @@ wired and already collect them — Deezer returns `release_date` on track detail
 crawl stores it), and MusicBrainz has first-release dates. Neither has been run at the scale
 this needs. Until then, component 5 is defensible from 2023 onward and not before.
 
+### After the release-date crawl
+
+`pipeline release-dates` dated the top 20,000 tracks by chart weight: 16,045 resolved, 4,001
+unresolved. That lifted real-date coverage of 2017-2021 chart rows to about 70%, against 89%
+in 2024, and roughly doubled the measured catalog share (2021: 0.029 to 0.063).
+
+The remaining gap to 2023's 0.21 is partly still the fallback and partly real. Restricting to
+rows that carry a real date removes the contamination entirely:
+
+| year | catalog share, real dates only | rows | source |
+|---|---:|---:|---|
+| 2017 | 0.036 | 2.36M | kaggle_legacy |
+| 2018 | 0.050 | 2.65M | kaggle_legacy |
+| 2019 | 0.075 | 3.03M | kaggle_legacy |
+| 2020 | 0.109 | 3.22M | kaggle_legacy |
+| 2021 | 0.164 | 3.01M | kaggle_legacy |
+| 2022 | 0.303 | 73k | kworb |
+| 2023 | 0.381 | 36k | kworb |
+| 2024 | 0.840 | 20k | kworb |
+| 2025 | 0.520 | 26k | kworb |
+
+**Read only the top block as a series.** Within `kaggle_legacy` — one source, 74 markets, a
+consistent method — catalog share more than quadruples from 2017 to 2021. That is a real,
+comparable trend, and it matches the documented industry shift toward catalog consumption.
+
+The 2022+ rows are not a continuation of it. They are a different population: only `kworb`
+carries stream counts after 2022, so the sample drops from three million rows across 74
+markets to a few tens of thousands across 15. Source, market set and stream availability all
+change at the same boundary, and 2024's 0.84 on 20k rows is the sort of number that produces.
+
+**So component 5 is usable as a within-source series for 2017-2021, and separately for
+2023+.** It must not be run across the 2022 boundary, and the two segments must not be
+spliced into one line on a chart.
+
 ## Component 6 — HHI is sound, but only where stream counts exist
 
 Chart concentration (Herfindahl-Hirschman across the top 200) needs stream counts to form
@@ -91,8 +125,9 @@ Neither component is disqualified, but neither is ready to enter a published ind
 
 - **Component 6** is usable now for the 15 backfilled markets across the whole period, and
   for all markets before 2023.
-- **Component 5** is usable from 2023 onward. Its earlier series should not be used at all —
-  not down-weighted, not flagged, not used.
+- **Component 5** is usable as two separate series — 2017-2021 and 2023+ — never as one.
+  The crawl made the earlier segment real; it did not make the two comparable, because the
+  source, the market set and stream availability all change together at 2022.
 
 Both discontinuities sit at a source boundary rather than at a date with any economic
 meaning, which is the specific hazard this project keeps rediscovering: a change in the
