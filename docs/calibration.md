@@ -197,6 +197,24 @@ no explanation for it.
 `pipeline/tests/test_audio.py` carries a strict `xfail` pinning this, so it will fail loudly
 the moment someone fixes it and this section needs revisiting.
 
+**Two fixes were tried and both failed.** Recorded so the next attempt does not spend itself
+rediscovering them:
+
+- *Divide each pitch class by its bin count.* The obvious move, and it inverts the bias
+  rather than removing it. A tone's energy sits in one or two bins however wide its class is,
+  so dividing by the count penalises wide classes for tonal input. Four of the twelve
+  transposition tests flipped from major to minor, and noise only partly flattened
+  (confidence 0.59 to 0.42).
+- *Whiten the spectrum first*, subtracting each bin's local neighbourhood so only peaks
+  survive. Keeps every existing test passing, all twelve transpositions included, but does
+  not fix the target either (0.59 to 0.49). Whitening removes the smooth part of noise; the
+  random positive residuals that remain still accumulate in proportion to bin count.
+
+What both have in common is that they patch the fold while keeping a linear-frequency grid.
+Equal bins per pitch class requires log-frequency spacing — a constant-Q transform, or a bank
+of per-semitone filters summed from the FFT. That is a real change and needs measuring
+against the corpus rather than against the synthetic suite alone.
+
 ## Limits of this corpus
 
 - **344 of 400 sampled tracks resolve.** That was 196 until the comma-credit matcher was

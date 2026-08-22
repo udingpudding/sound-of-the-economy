@@ -312,10 +312,11 @@ def test_recovers_tempo_across_the_common_range(bpm: float) -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    reason="known defect: chroma bins are linear in Hz while pitch classes widen "
-    "geometrically, so A collects 12 of 88 band bins against C#'s 4. Input with no pitch "
-    "content inherits that distribution and correlates against it. Documented in "
-    "docs/calibration.md; strict so this fails loudly once corrected.",
+    reason="known defect: STFT bins are evenly spaced in Hz while pitch classes widen "
+    "geometrically, so over 100-2000 Hz at 44,100 Hz pitch class A collects 12 of the 88 "
+    "band bins and C# collects 4. Any per-class sum of a broadband signal therefore reports "
+    "the bin grid. Two fixes were tried and rejected -- see the notes below the test. "
+    "Documented in docs/calibration.md; strict so this fails loudly once corrected.",
 )
 def test_input_with_no_pitch_content_is_not_given_a_confident_key():
     """White noise has no key. The detector should not claim one with confidence.
@@ -328,3 +329,58 @@ def test_input_with_no_pitch_content_is_not_given_a_confident_key():
     noise = rng.normal(0, 0.1, 44100 * 10).astype(np.float32)
     _, _, confidence = audio.estimate_key(audio.chroma(noise, sr=44100))
     assert confidence < 0.3
+
+
+# Two approaches to the imbalance above were implemented and measured, and both failed. They
+# are recorded here so the next attempt does not spend itself rediscovering them.
+#
+# Dividing each pitch class by its bin count. Looks like the obvious fix and inverts the bias
+# instead of removing it: a tone's energy sits in one or two bins however wide its class is,
+# so dividing by the count penalises wide classes for tonal input. It turned four of the
+# twelve transposition cases from major to minor while only partly flattening noise
+# (confidence 0.59 -> 0.42).
+#
+# Whitening the spectrum first -- subtracting each bin's local neighbourhood so only peaks
+# survive. Keeps every existing test passing, including all twelve transpositions, but does
+# not fix the target either (confidence 0.59 -> 0.49): whitening removes the smooth part of
+# noise, and the random positive residuals that remain still accumulate in proportion to bin
+# count.
+#
+# What is left is the standard answer, which is that a linear-frequency STFT is the wrong
+# grid for this. Equal bins per pitch class means log-frequency spacing -- a constant-Q
+# transform, or a bank of per-semitone filters summed directly from the FFT. That is a real
+# change and needs measuring against the corpus, not a patch to the fold.
+
+
+@pytest.mark.skip(
+    reason="pins the fix, not the current behaviour; unskip with the constant-Q change"
+)
+def test_every_pitch_class_carries_equal_weight_for_flat_input():
+    """The defect this fixes. STFT bins are evenly spaced in Hz while pitch classes widen
+    geometrically, so over 100-2000 Hz pitch class A collects 12 bins and C# collects 4.
+    Summing bins per class therefore encodes the bin grid, and `estimate_key`'s Pearson
+    correlation is invariant to scale and offset but NOT to a per-class multiplier — so
+    white noise came back A minor at 0.59 confidence, and pure DC at 0.74, higher than a
+    real triad.
+    """
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0, 0.1, 44100 * 6).astype(np.float32)
+    vector = audio.chroma(noise, sr=44100)
+    assert vector.max() - vector.min() < 0.05 * vector.mean()
+
+
+def test_a_triad_still_names_its_own_tonic_at_the_production_sample_rate():
+    """Guard on the fix: flattening the pitch-class weighting must not flatten real signal.
+
+    Runs at 44,100 Hz deliberately. Every other test in this file passes 22,050, which
+    production never uses — see docs/calibration.md.
+    """
+    sr = 44100
+    root = 523.25  # C5, where a semitone is comfortably wider than one STFT bin
+    signal = sum(
+        tone(root * ratio, seconds=6.0, sr=sr) for ratio in (1.0, 2 ** (4 / 12), 2 ** (7 / 12))
+    )
+    key, mode, confidence = audio.estimate_key(audio.chroma(signal, sr=sr))
+    assert key == 0
+    assert mode == "major"
+    assert confidence > 0.5
