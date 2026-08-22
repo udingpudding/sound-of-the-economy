@@ -76,8 +76,12 @@ MIN_SECONDS = 5.0
 
 #: Frequency band chroma is computed over, in Hz (see ``chroma``). Below ``CHROMA_MIN_HZ``
 #: is sub-bass and kick-drum energy: loud, but poorly pitched relative to what a 2048-sample
-#: frame can resolve, and not what carries a song's harmony. Above ``CHROMA_MAX_HZ`` is
-#: hi-hat, cymbal and breath energy: broadband noise, not a pitch. Restricting to the band
+#: frame can resolve. A bass line does carry real harmonic information down there — a low E
+#: is about 41 Hz — so this band edge discards some genuine signal; it is the resolution
+#: limit, not irrelevance, that justifies the cut. Above ``CHROMA_MAX_HZ`` the energy is
+#: mostly cymbals, hi-hat and breath, though upper harmonics and high vocals reach up there
+#: too, so this edge is an engineering approximation rather than a clean boundary.
+#: Restricting to the band
 #: where fundamentals and early harmonics of a mix's melodic/harmonic content actually sit is
 #: standard practice in chroma extraction and a reasonable starting point taken directly from
 #: task-2-brief — not a value tuned against the corpus, which this component cannot be (see
