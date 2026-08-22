@@ -26,9 +26,17 @@ def add_first_charted(
 ) -> pl.DataFrame | pl.LazyFrame:
     """Estimate each track's release date, falling back to its first chart appearance.
 
-    Published release dates arrive only with the 2023-2025 archive. For 2017-2021 the only
-    dated tracks were the ones still charting years later — enduring hits — and a catalog
-    share computed on that subsample tracked its own coverage rather than any behaviour.
+    Three sources, in order: the archive's own ``release_date``, a ``crawled_release_date``
+    resolved from Deezer, then the chart-derived fallback below.
+
+    Published dates arrive only with the 2023-2025 archive. For 2017-2021 the only dated
+    tracks were the ones still charting years later — enduring hits — and a catalog share
+    computed on that subsample tracked its own coverage rather than any behaviour. The
+    fallback was built for that gap and is far worse than it looks: measured against 2.04M
+    rows that carry a published date, it calls 96.9% of catalog rows new, because a catalog
+    track re-entering the charts is precisely a track whose first panel appearance is recent.
+    It is anti-correlated with what it estimates, not merely noisy. See
+    ``docs/components.md``; the crawled source exists to retire it.
 
     A track's first appearance is a serviceable stand-in: anything entering the panel after
     it opened charts within days of release. The exception is a track already charting on the
@@ -41,8 +49,9 @@ def add_first_charted(
     global edge would mark its entire back catalog as uncensored and date all of it to 2022.
     """
     columns = chart.collect_schema().names() if isinstance(chart, pl.LazyFrame) else chart.columns
-    if "release_date" not in columns:
-        chart = chart.with_columns(pl.lit(None, dtype=pl.Date).alias("release_date"))
+    for column in ("release_date", "crawled_release_date"):
+        if column not in columns:
+            chart = chart.with_columns(pl.lit(None, dtype=pl.Date).alias(column))
 
     with_first = chart.with_columns(
         pl.col("date").min().over("spotify_track_id", "market").alias("first_charted"),
@@ -54,12 +63,16 @@ def add_first_charted(
     return with_first.with_columns(
         pl.when(pl.col("release_date").is_not_null())
         .then(pl.col("release_date"))
+        .when(pl.col("crawled_release_date").is_not_null())
+        .then(pl.col("crawled_release_date"))
         .when(~pl.col("first_charted_censored"))
         .then(pl.col("first_charted"))
         .otherwise(None)
         .alias("release_estimate"),
         pl.when(pl.col("release_date").is_not_null())
         .then(pl.lit("published"))
+        .when(pl.col("crawled_release_date").is_not_null())
+        .then(pl.lit("crawled"))
         .when(~pl.col("first_charted_censored"))
         .then(pl.lit("first_charted"))
         .otherwise(pl.lit("censored"))
@@ -69,6 +82,7 @@ def add_first_charted(
         # matter what anyone played. A published date carries no such dependence.
         (
             pl.col("release_date").is_not_null()
+            | pl.col("crawled_release_date").is_not_null()
             | ((pl.col("date") - pl.col("_market_opens")).dt.total_days() >= CATALOG_THRESHOLD_DAYS)
         ).alias("catalog_reliable"),
     ).drop("_market_opens")

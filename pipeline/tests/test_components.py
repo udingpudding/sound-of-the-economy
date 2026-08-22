@@ -258,3 +258,56 @@ def test_published_release_dates_are_reliable_immediately() -> None:
     )
     out = metadata.add_first_charted(frame)
     assert out["catalog_reliable"].item() is True
+
+
+def _with_dates(
+    rows: list[tuple[str, str, int]],
+    published: dict[str, str] | None = None,
+    crawled: dict[str, str] | None = None,
+) -> pl.DataFrame:
+    frame = panel(rows)
+    for column, mapping in (("release_date", published), ("crawled_release_date", crawled)):
+        values = [
+            dt.date.fromisoformat(mapping[t]) if mapping and t in mapping else None
+            for t in frame["spotify_track_id"]
+        ]
+        frame = frame.with_columns(pl.Series(column, values, dtype=pl.Date))
+    return frame
+
+
+def test_a_crawled_release_date_is_used_when_the_archive_has_none() -> None:
+    """The fix for the defect in docs/components.md: the first-charted fallback calls 96.9%
+    of catalog rows new, because a catalog track re-entering the charts is exactly a track
+    whose first panel appearance is recent. A real release date, from wherever, ends that."""
+    frame = _with_dates([("a", "2020-06-01", 10)], crawled={"a": "2015-03-01"})
+    out = metadata.add_first_charted(frame).unique(subset="spotify_track_id")
+    assert out["release_estimate"][0] == dt.date(2015, 3, 1)
+    assert out["release_source"][0] == "crawled"
+
+
+def test_the_archives_own_date_wins_over_a_crawled_one() -> None:
+    """Both are label release dates, but the archive's travels with the chart row it came
+    from, so it needs no identity resolution to be right."""
+    frame = _with_dates(
+        [("a", "2020-06-01", 10)], published={"a": "2019-01-01"}, crawled={"a": "2015-03-01"}
+    )
+    out = metadata.add_first_charted(frame).unique(subset="spotify_track_id")
+    assert out["release_estimate"][0] == dt.date(2019, 1, 1)
+    assert out["release_source"][0] == "published"
+
+
+def test_a_crawled_date_makes_catalog_share_reliable() -> None:
+    """`catalog_reliable` exists because a chart-derived date cannot make a track 18 months
+    old until the panel is 18 months deep. A real date carries no such dependence, so it
+    lifts the flag the same way a published one does."""
+    frame = _with_dates([("a", "2017-01-02", 10)], crawled={"a": "2010-01-01"})
+    out = metadata.add_first_charted(frame).unique(subset="spotify_track_id")
+    assert out["catalog_reliable"][0] is True
+
+
+def test_without_any_real_date_the_fallback_still_applies() -> None:
+    frame = _with_dates([("a", "2017-01-01", 10), ("b", "2019-05-01", 10)])
+    out = metadata.add_first_charted(frame).unique(subset="spotify_track_id")
+    got = dict(zip(out["spotify_track_id"], out["release_source"], strict=True))
+    assert got["a"] == "censored"
+    assert got["b"] == "first_charted"

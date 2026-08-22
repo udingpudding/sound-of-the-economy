@@ -25,7 +25,7 @@ from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, kaggle, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
-from pipeline.features import calibrate, crawl_audio, metadata
+from pipeline.features import calibrate, crawl_audio, metadata, release_dates
 from pipeline.resolve import crawl
 from pipeline.transform import normalize
 
@@ -451,6 +451,47 @@ def cmd_build(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_release_dates(args: argparse.Namespace) -> int:
+    """Resolve release dates for tracks the chart archives never dated.
+
+    Component 5 is unusable before 2023 without these: the chart-derived fallback calls
+    96.9% of catalog rows new. See docs/components.md.
+    """
+    paths.ensure_dirs()
+    chart_path = paths.NORMALIZED / "chart_entries.parquet"
+    if not chart_path.exists():
+        raise SystemExit("no chart table - run: pipeline build")
+
+    tracks = (
+        pl.scan_parquet(chart_path)
+        .filter(pl.col("track_key").is_not_null())
+        .group_by("track_key")
+        .agg(
+            pl.col("artist").first(),
+            pl.col("title").first(),
+            pl.len().alias("chart_weight"),
+        )
+        .collect()
+    )
+    print(f"{tracks.height:,} distinct tracks in the panel")
+
+    out = paths.NORMALIZED / "release_dates.parquet"
+    store = cache.JsonCache(paths.RESOLVE_CACHE)
+    contact = os.environ.get("MUSICBRAINZ_CONTACT", "via repository issues")
+    http = _Http(contact)
+    try:
+        with runner.Client(store, contact) as client:
+            release_dates.run(tracks, client, http, path=out, limit=args.limit)
+    finally:
+        http.close()
+
+    if out.exists():
+        done = pl.read_parquet(out)
+        print(done.group_by("status").len().sort("len", descending=True))
+        print(f"\n{done.height:,} tracks probed -> {out}")
+    return 0
+
+
 def cmd_components(_: argparse.Namespace) -> int:
     """Compute the metadata components of the Greyscale Index."""
     chart_path = paths.NORMALIZED / "chart_entries.parquet"
@@ -717,6 +758,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("audio", help="crawl release dates and audio features")
     p.add_argument("--limit", type=int, default=None)
     p.set_defaults(func=cmd_audio)
+
+    p = sub.add_parser("release-dates", help="date the tracks the archives never dated")
+    p.add_argument("--limit", type=int, default=None)
+    p.set_defaults(func=cmd_release_dates)
 
     p = sub.add_parser("components", help="compute the metadata index components")
     p.set_defaults(func=cmd_components)
