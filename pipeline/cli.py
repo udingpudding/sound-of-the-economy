@@ -21,6 +21,7 @@ import httpx
 import polars as pl
 
 from pipeline import atomic, paths
+from pipeline.analysis import panel as analysis_panel
 from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, fx, kaggle, kworb, oecd
@@ -780,6 +781,50 @@ def _freshness_banner(freshness: Freshness) -> str:
     )
 
 
+def cmd_panel(args: argparse.Namespace) -> int:
+    """Assemble the country-week frame the preregistered specification runs on.
+
+    Builds only. It runs no test and reports no estimate, so the data assembly and the
+    specification can be reviewed separately. See docs/methodology.md.
+    """
+    paths.ensure_dirs()
+    components_path = paths.PUBLIC / "components.parquet"
+    if not components_path.exists():
+        raise SystemExit("no components - run: pipeline components")
+
+    components = pl.read_parquet(components_path).filter(pl.col("chart") == "spotify_daily")
+
+    def _read(name: str) -> pl.DataFrame:
+        path = paths.NORMALIZED / name
+        return pl.read_parquet(path) if path.exists() else pl.DataFrame()
+
+    unemployment = _read("macro_unemployment.parquet")
+    rates = _read("macro_fx.parquet")
+    if unemployment.is_empty() and rates.is_empty():
+        raise SystemExit("no macro series - run: pipeline macro")
+
+    frame = analysis_panel.build(components, unemployment, rates, minimum_weeks=args.min_weeks)
+    out = paths.PUBLIC / "panel.parquet"
+    atomic.write_parquet(frame, out)
+
+    covered = frame.group_by("market").agg(
+        pl.col("unemployment_rate").is_not_null().any().alias("has_unemployment"),
+        pl.col("fx_log_change").is_not_null().any().alias("has_fx"),
+    )
+    print(
+        f"{frame.height:,} market-weeks, {frame['market'].n_unique()} markets "
+        f"(>= {args.min_weeks} weeks each)"
+    )
+    print(f"  with unemployment: {covered['has_unemployment'].sum()}")
+    print(f"  with FX:           {covered['has_fx'].sum()}")
+    print(
+        "  with neither:      "
+        f"{covered.filter(~pl.col('has_unemployment') & ~pl.col('has_fx')).height}"
+    )
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_calibrate(args: argparse.Namespace) -> int:
     """Score the audio extractor against Spotify's own track features.
 
@@ -878,6 +923,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("components", help="compute the metadata index components")
     p.set_defaults(func=cmd_components)
+
+    p = sub.add_parser("panel", help="assemble the country-week analysis frame")
+    p.add_argument("--min-weeks", type=int, default=analysis_panel.MIN_WEEKS)
+    p.set_defaults(func=cmd_panel)
 
     p = sub.add_parser("calibrate", help="score the audio extractor against Spotify's features")
     p.add_argument(
