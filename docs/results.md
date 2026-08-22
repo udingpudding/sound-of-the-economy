@@ -61,7 +61,13 @@ distribution is centred, which is the condition that would otherwise have said t
 specification itself manufactures the effect. Permutation p = 0.632, consistent with the
 bootstrap's 0.681.
 
-**2. Coverage — passes, with a caveat that belongs in any write-up.** The sources change
+**2. Coverage — passes, and since this was written the evidence has been strengthened from a
+level test to a direct one.** `docs/market-coverage.md` finds 97 market-days across 14 markets
+where two independent archives both cover the same day; chart concentration computed from each
+agrees within one per cent on 100% of them. So the measurement is source-invariant and the
+boundary below is a gap in coverage, not a change in instrument.
+
+**Coverage, as originally assessed —** The sources change
 availability at the end of 2021: the Kaggle archive stops on 2021-11-22 and Internet Archive
 coverage resumes in 2023. The estimation sample is therefore **95.0% pre-2022** (8,735 of
 9,200 rows), with 10 rows in 2022 and 455 across 2023-2026 from nine markets.
