@@ -25,8 +25,17 @@ import polars as pl
 
 #: Alternating projections converge geometrically; this many passes puts the residual
 #: dependence on the fixed effects far below any decimal place that gets reported.
-DEMEAN_PASSES = 200
+DEMEAN_PASSES = 5000
 DEMEAN_TOLERANCE = 1e-12
+
+
+#: Webb's six-point distribution. Preferred to Rademacher below about a dozen clusters,
+#: where Rademacher's two points give only 2^G distinct bootstrap samples and the p-value
+#: becomes coarse. This panel's effective cluster count is far below its nominal 37.
+WEBB_WEIGHTS = np.array([-(1.5**0.5), -1.0, -(0.5**0.5), 0.5**0.5, 1.0, 1.5**0.5])
+
+#: Replications for the wild cluster bootstrap, as preregistered.
+BOOTSTRAP_REPLICATIONS = 9999
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +49,11 @@ class Estimate:
     confidence_interval: tuple[float, float]
     n_observations: int
     n_clusters: int
+    components: int = 1
+    bootstrap_p_value: float | None = None
+    bootstrap_critical_value: float | None = None
+    bootstrap_interval: tuple[float, float] | None = None
+    bootstrap_replications: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,22 +66,135 @@ class Placebo:
     draws: int
 
 
-def _demean(values: np.ndarray, groups: list[np.ndarray]) -> np.ndarray:
-    """Sweep out several sets of group means by alternating projections."""
+def _residual_dependence(values: np.ndarray, groups: list[np.ndarray]) -> float:
+    """How much group structure is left — the quantity convergence actually cares about.
+
+    The increment between passes is a proxy for this and a bad one: alternating projections
+    can crawl, making successive passes nearly identical while the answer is still wrong.
+    """
+    worst = 0.0
+    for codes in groups:
+        counts = np.bincount(codes, minlength=codes.max() + 1)
+        sums = np.bincount(codes, weights=values, minlength=codes.max() + 1)
+        means = np.divide(sums, counts, out=np.zeros_like(sums), where=counts > 0)
+        worst = max(worst, float(np.max(np.abs(means))))
+    return worst
+
+
+def _demean(
+    values: np.ndarray, groups: list[np.ndarray], max_passes: int = DEMEAN_PASSES
+) -> np.ndarray:
+    """Sweep out several sets of group means by alternating projections.
+
+    Raises rather than returning a half-swept vector. Convergence speed depends on how well
+    connected the unit-by-period graph is, and a panel of two market blocs sharing four weeks
+    needs over a thousand passes — so exhausting the cap is a real possibility on some
+    rebuild of this panel, and it must not be indistinguishable from success.
+    """
     out = values.astype(np.float64).copy()
-    for _ in range(DEMEAN_PASSES):
-        before = out.copy()
+    for _ in range(max_passes):
         for codes in groups:
             counts = np.bincount(codes, minlength=codes.max() + 1)
             sums = np.bincount(codes, weights=out, minlength=codes.max() + 1)
             out -= np.divide(sums, counts, out=np.zeros_like(sums), where=counts > 0)[codes]
-        if np.max(np.abs(out - before)) < DEMEAN_TOLERANCE:
-            break
-    return out
+        if _residual_dependence(out, groups) < DEMEAN_TOLERANCE:
+            return out
+    raise ValueError(
+        f"fixed effects did not absorb in {max_passes} passes "
+        f"(residual dependence {_residual_dependence(out, groups):.2e}). "
+        "The panel is probably weakly connected across units and periods."
+    )
+
+
+def _components(unit_codes: np.ndarray, period_codes: np.ndarray) -> int:
+    """Connected components of the unit-by-period graph.
+
+    Two-way fixed effects lose one degree of freedom to collinearity per component, not one
+    overall. Today's panel is a single component, so `1 + C + T - 1` is right — but a rebuild
+    that splits it would make that formula wrong by exactly the number of extra components,
+    and nothing would say so. A disconnected panel is also a fact about identification worth
+    knowing: the coefficient is then identified only within blocs.
+    """
+    n_units = int(unit_codes.max()) + 1
+    parent = list(range(n_units + int(period_codes.max()) + 1))
+
+    def find(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for unit, period in zip(unit_codes, period_codes, strict=True):
+        a, b = find(int(unit)), find(n_units + int(period))
+        if a != b:
+            parent[a] = b
+    return len({find(node) for node in range(len(parent))})
 
 
 def _codes(column: pl.Series) -> np.ndarray:
     return column.cast(pl.String).cast(pl.Categorical).to_physical().to_numpy().astype(np.int64)
+
+
+def _cluster_variance(
+    x: np.ndarray,
+    residuals: np.ndarray,
+    unit_codes: np.ndarray,
+    n_units: int,
+    denominator: float,
+    n: int,
+    lost: int,
+) -> float:
+    """CR1 cluster-robust variance of the slope, via the Frisch-Waugh scores."""
+    scores = np.bincount(unit_codes, weights=x * residuals, minlength=n_units)
+    meat = float(scores @ scores)
+    correction = (n_units / max(n_units - 1, 1)) * ((n - 1) / max(n - lost, 1))
+    return correction * meat / (denominator**2)
+
+
+def _wild_cluster_bootstrap(
+    x: np.ndarray,
+    y: np.ndarray,
+    unit_codes: np.ndarray,
+    n_units: int,
+    denominator: float,
+    n: int,
+    lost: int,
+    observed_t: float,
+    replications: int,
+    seed: int,
+) -> tuple[float, float]:
+    """Restricted wild cluster bootstrap: the p-value and the critical value of |t|.
+
+    Preregistered because cluster-robust t is unreliable at this cluster count — and the
+    nominal count overstates the real one badly here. National unemployment swings ten points
+    in Greece and one or two in Japan, so post-fixed-effect covariate variance concentrates:
+    the top three countries carry well over half of it, leaving roughly seven effective
+    clusters out of thirty-seven. Measured on this panel's own structure, cluster-t at a
+    nominal 5% rejects about 9% of the time and its interval is some 17% too narrow. That is
+    the difference between reporting a null and reporting a finding.
+
+    Null-imposed ("restricted"): residuals are taken under beta = 0, which is the variant
+    with the better size properties. Weights are drawn once per cluster, so the resampling
+    respects the same dependence the clustering assumes.
+    """
+    rng = np.random.default_rng(seed)
+    null_residuals = y  # restricted: y - 0 * x
+    statistics = np.empty(replications, dtype=np.float64)
+    for replication in range(replications):
+        weights = rng.choice(WEBB_WEIGHTS, size=n_units)[unit_codes]
+        y_star = null_residuals * weights
+        beta_star = float(x @ y_star) / denominator
+        residuals_star = y_star - beta_star * x
+        variance_star = _cluster_variance(
+            x, residuals_star, unit_codes, n_units, denominator, n, lost
+        )
+        error_star = float(np.sqrt(max(variance_star, 0.0)))
+        statistics[replication] = beta_star / error_star if error_star > 0 else 0.0
+
+    extreme = int(np.sum(np.abs(statistics) >= abs(observed_t)))
+    p_value = (extreme + 1) / (replications + 1)
+    critical = float(np.quantile(np.abs(statistics), 0.95))
+    return float(p_value), critical
 
 
 def estimate(
@@ -78,6 +205,10 @@ def estimate(
     unit: str = "market",
     period: str = "week",
     cluster: bool = True,
+    bootstrap: bool = False,
+    replications: int = BOOTSTRAP_REPLICATIONS,
+    seed: int = 20260822,
+    _max_passes: int = DEMEAN_PASSES,
 ) -> Estimate:
     """Fit the two-way fixed-effects model and return beta with cluster-robust inference.
 
@@ -93,8 +224,8 @@ def estimate(
     period_codes = _codes(usable[period])
     groups = [unit_codes, period_codes]
 
-    y = _demean(usable[outcome].to_numpy(), groups)
-    x = _demean(usable[covariate].to_numpy(), groups)
+    y = _demean(usable[outcome].to_numpy(), groups, _max_passes)
+    x = _demean(usable[covariate].to_numpy(), groups, _max_passes)
 
     denominator = float(x @ x)
     if denominator <= 0:
@@ -105,15 +236,14 @@ def estimate(
     n = usable.height
     n_units = int(unit_codes.max()) + 1
     n_periods = int(period_codes.max()) + 1
-    # One parameter for beta, plus the absorbed effects, minus one for the shared intercept.
-    lost = 1 + n_units + n_periods - 1
+    # One parameter for beta, plus the absorbed effects, minus one collinearity per connected
+    # component of the unit-by-period graph.
+    components = _components(unit_codes, period_codes)
+    lost = 1 + n_units + n_periods - components
 
     if cluster:
         n_clusters = n_units
-        scores = np.bincount(unit_codes, weights=x * residuals, minlength=n_units)
-        meat = float(scores @ scores)
-        correction = (n_clusters / max(n_clusters - 1, 1)) * ((n - 1) / max(n - lost, 1))
-        variance = correction * meat / (denominator**2)
+        variance = _cluster_variance(x, residuals, unit_codes, n_units, denominator, n, lost)
         degrees_of_freedom = max(n_clusters - 1, 1)
     else:
         n_clusters = n_units
@@ -130,6 +260,17 @@ def estimate(
     critical = float(stats.t.ppf(0.975, degrees_of_freedom))
     interval = (beta - critical * standard_error, beta + critical * standard_error)
 
+    bootstrap_p = bootstrap_critical = None
+    bootstrap_interval = None
+    if bootstrap and cluster:
+        bootstrap_p, bootstrap_critical = _wild_cluster_bootstrap(
+            x, y, unit_codes, n_units, denominator, n, lost, t_statistic, replications, seed
+        )
+        bootstrap_interval = (
+            beta - bootstrap_critical * standard_error,
+            beta + bootstrap_critical * standard_error,
+        )
+
     return Estimate(
         coefficient=beta,
         standard_error=standard_error,
@@ -138,6 +279,11 @@ def estimate(
         confidence_interval=interval,
         n_observations=n,
         n_clusters=n_clusters,
+        components=components,
+        bootstrap_p_value=bootstrap_p,
+        bootstrap_critical_value=bootstrap_critical,
+        bootstrap_interval=bootstrap_interval,
+        bootstrap_replications=replications if bootstrap and cluster else 0,
     )
 
 

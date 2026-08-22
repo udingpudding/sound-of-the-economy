@@ -9,18 +9,70 @@ import pytest
 from pipeline.analysis import twfe
 
 
-def synthetic(beta: float, n_markets: int = 20, n_weeks: int = 60, seed: int = 0) -> pl.DataFrame:
-    """A panel built to a known coefficient, with real country and week effects in it."""
+def synthetic(
+    beta: float,
+    n_markets: int = 20,
+    n_weeks: int = 60,
+    seed: int = 0,
+    stagger: bool = False,
+    drop_frac: float = 0.0,
+) -> pl.DataFrame:
+    """A panel built to a known coefficient, with real country and week effects in it.
+
+    `stagger` and `drop_frac` make it unbalanced, which is the shape that matters: alternating
+    projections converge in a single pass on a balanced panel, so a balanced test cannot tell
+    a correct implementation from a truncated one. The real panel runs from 44 usable weeks
+    in one market to 475 in another.
+    """
     rng = np.random.default_rng(seed)
     market_effect = rng.normal(0, 2.0, n_markets)
     week_effect = rng.normal(0, 1.5, n_weeks)
     rows = []
     for m in range(n_markets):
-        for w in range(n_weeks):
+        first = (m * n_weeks // (2 * n_markets)) if stagger else 0
+        for w in range(first, n_weeks):
+            if drop_frac and rng.random() < drop_frac:
+                continue
             x = rng.normal(0, 1)
             y = market_effect[m] + week_effect[w] + beta * x + rng.normal(0, 0.5)
             rows.append({"market": f"M{m}", "week": w, "y": y, "x": x})
     return pl.DataFrame(rows)
+
+
+def dummy_reference(frame: pl.DataFrame) -> tuple[float, float]:
+    """Brute-force two-way FE by explicit dummies, with a full cluster sandwich.
+
+    Deliberately independent of the implementation: an explicit design matrix and a pinv,
+    so that a bug in the alternating projections or in the degrees-of-freedom bookkeeping
+    shows up as a disagreement rather than as two copies of the same mistake.
+    """
+    markets = sorted(frame["market"].unique().to_list())
+    weeks = sorted(frame["week"].unique().to_list())
+    market_index = {m: i for i, m in enumerate(markets)}
+    week_index = {w: i for i, w in enumerate(weeks)}
+    n = frame.height
+    design = np.zeros((n, 1 + len(markets) + len(weeks) - 1))
+    y = frame["y"].to_numpy().astype(float)
+    for row, record in enumerate(frame.iter_rows(named=True)):
+        design[row, 0] = record["x"]
+        design[row, 1 + market_index[record["market"]]] = 1.0
+        position = week_index[record["week"]]
+        if position > 0:  # drop one week dummy for the collinearity
+            design[row, 1 + len(markets) + position - 1] = 1.0
+    inverse = np.linalg.pinv(design.T @ design)
+    coefficients = inverse @ design.T @ y
+    residuals = y - design @ coefficients
+    rank = np.linalg.matrix_rank(design)
+
+    codes = np.array([market_index[m] for m in frame["market"].to_list()])
+    meat = np.zeros((design.shape[1], design.shape[1]))
+    for cluster in range(len(markets)):
+        rows_in = codes == cluster
+        score = design[rows_in].T @ residuals[rows_in]
+        meat += np.outer(score, score)
+    correction = (len(markets) / (len(markets) - 1)) * ((n - 1) / (n - rank))
+    covariance = correction * inverse @ meat @ inverse
+    return float(coefficients[0]), float(np.sqrt(covariance[0, 0]))
 
 
 def test_recovers_a_known_coefficient() -> None:
@@ -63,15 +115,27 @@ def test_week_effects_are_absorbed_not_estimated() -> None:
 
 
 def test_clustering_widens_the_interval_when_errors_are_correlated_within_country() -> None:
-    """The reason SEs are clustered by country at all. If clustering did not widen this, it
-    would not be doing anything, and the p-values would be too small."""
+    """The reason SEs are clustered by country at all.
+
+    The error term is load-bearing and was once missing. Without it the country shock is
+    absorbed exactly by the country fixed effect, the model fits perfectly, and both standard
+    errors are pure rounding noise around 1e-17 — so the assertion passed by arithmetic
+    accident and would have passed with clustering removed entirely.
+    """
     rng = np.random.default_rng(3)
     rows = []
     for m in range(15):
-        shock = rng.normal(0, 3.0)  # one persistent shock per country
+        level = rng.normal(0, 3.0)
+        error = 0.0
+        x = rng.normal(0, 1)
         for w in range(50):
-            x = rng.normal(0, 1)
-            rows.append({"market": f"M{m}", "week": w, "y": shock + 0.4 * x, "x": x})
+            # BOTH sides persistent within country. Clustering inflates the variance only
+            # when the covariate is correlated within cluster as well as the error — with an
+            # i.i.d. covariate the cluster scores barely differ from the naive ones. Real
+            # unemployment is highly persistent within a country, so this is the honest DGP.
+            x = 0.9 * x + rng.normal(0, 0.4)
+            error = 0.8 * error + rng.normal(0, 1.0)
+            rows.append({"market": f"M{m}", "week": w, "y": level + 0.4 * x + error, "x": x})
     frame = pl.DataFrame(rows)
     clustered = twfe.estimate(frame, outcome="y", covariate="x").standard_error
     naive = twfe.estimate(frame, outcome="y", covariate="x", cluster=False).standard_error
@@ -93,3 +157,81 @@ def test_a_permutation_of_the_covariate_estimates_near_zero() -> None:
     placebo = twfe.permutation_test(frame, outcome="y", covariate="x", draws=200, seed=1)
     assert abs(placebo.mean_placebo_coefficient) < 0.05
     assert placebo.p_value < 0.05
+
+
+@pytest.mark.parametrize(
+    ("stagger", "drop_frac"),
+    [(False, 0.0), (True, 0.0), (False, 0.3), (True, 0.3)],
+)
+def test_matches_a_dummy_variable_reference(stagger: bool, drop_frac: float) -> None:
+    """Both the coefficient AND the standard error, against an independent implementation.
+
+    This is the test that has teeth. Without it, dropping the cluster correction, dropping
+    the degrees-of-freedom collinearity term, using the wrong t distribution, or replacing
+    the cluster sandwich with plain heteroskedasticity-robust errors all pass unnoticed.
+    """
+    frame = synthetic(beta=0.6, seed=11, stagger=stagger, drop_frac=drop_frac)
+    result = twfe.estimate(frame, outcome="y", covariate="x")
+    beta, error = dummy_reference(frame)
+    assert result.coefficient == pytest.approx(beta, rel=1e-9)
+    assert result.standard_error == pytest.approx(error, rel=1e-9)
+
+
+def test_recovers_a_known_coefficient_on_an_unbalanced_panel() -> None:
+    frame = synthetic(beta=0.75, stagger=True, drop_frac=0.25, seed=5)
+    assert twfe.estimate(frame, outcome="y", covariate="x").coefficient == pytest.approx(
+        0.75, abs=0.05
+    )
+
+
+def test_the_bootstrap_widens_the_interval_when_leverage_concentrates() -> None:
+    """The reason the preregistration asks for it.
+
+    Not an unconditional widening — on a tidy panel with even leverage the bootstrap
+    critical value sits near the t one, and asserting otherwise would be asserting a
+    superstition. It widens where the covariate's variance concentrates in a few clusters,
+    which is exactly this study's panel: national unemployment swings ten points in Greece
+    and one in Japan, so the nominal cluster count badly overstates the effective one.
+    """
+    rng = np.random.default_rng(7)
+    rows = []
+    for m in range(12):
+        scale = 8.0 if m < 2 else 0.4  # two countries carry most of the variation
+        for w in range(40):
+            x = rng.normal(0, scale)
+            rows.append({"market": f"M{m}", "week": w, "y": 0.3 * x + rng.normal(0, 1), "x": x})
+    frame = pl.DataFrame(rows)
+    result = twfe.estimate(frame, outcome="y", covariate="x", bootstrap=True, replications=999)
+    width = result.confidence_interval[1] - result.confidence_interval[0]
+    bootstrap_width = result.bootstrap_interval[1] - result.bootstrap_interval[0]
+    assert bootstrap_width > width
+
+
+def test_the_bootstrap_does_not_reject_when_there_is_nothing_to_find() -> None:
+    frame = synthetic(beta=0.0, n_markets=12, n_weeks=40, seed=9)
+    result = twfe.estimate(frame, outcome="y", covariate="x", bootstrap=True, replications=999)
+    assert result.bootstrap_p_value > 0.10
+
+
+def test_a_disconnected_panel_is_counted_as_two_components() -> None:
+    """Two-way fixed effects lose one degree of freedom per component, not one overall."""
+    rng = np.random.default_rng(2)
+    rows = []
+    for m in range(4):
+        weeks = range(0, 20) if m < 2 else range(20, 40)
+        for w in weeks:
+            rows.append({"market": f"M{m}", "week": w, "y": rng.normal(), "x": rng.normal()})
+    assert twfe.estimate(pl.DataFrame(rows), outcome="y", covariate="x").components == 2
+
+
+def test_fixed_effects_that_cannot_absorb_raise_rather_than_returning_silently() -> None:
+    """A half-swept vector returned quietly is a wrong answer with no warning attached."""
+    rng = np.random.default_rng(4)
+    rows = []
+    for m in range(6):
+        weeks = range(0, 22) if m < 3 else range(18, 40)  # two blocs sharing four weeks
+        for w in weeks:
+            rows.append({"market": f"M{m}", "week": w, "y": rng.normal(), "x": rng.normal()})
+    frame = pl.DataFrame(rows)
+    with pytest.raises(ValueError, match="did not absorb"):
+        twfe.estimate(frame, outcome="y", covariate="x", _max_passes=3)

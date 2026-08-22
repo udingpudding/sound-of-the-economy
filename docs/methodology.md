@@ -58,6 +58,15 @@ One test. Everything else in this document is secondary.
 weeks of chart coverage. Weekly rather than daily: the macro covariates are monthly or
 quarterly, and daily chart noise buys nothing.
 
+Two boundaries the first draft left open, settled here before the run. A week enters if it
+*begins* on or after 2017-01-01, not if it contains that date — 2017-01-01 is a Sunday, so
+the week containing it is six-sevenths a 2016 observation. And a week enters only if it
+carries at least **five chart days**: a one-day average and a seven-day average are not the
+same measurement, and 12.6% of the frame was below seven days with 559 rows resting on a
+single day. Mixing them is the coverage failure this project has already met four times, in
+which a change in how much an archive published reads as a change in what people listened
+to.
+
 **Model.**
 
 ```
@@ -77,19 +86,33 @@ external service, and its only limitation is coverage rather than accuracy.
 **Direction predicted in advance:** β > 0. Worse conditions, more concentrated listening —
 fewer songs taking a larger share. Stated now so it cannot be rationalised later.
 
-**Decision rule:** two-sided test at α = 0.05 on the clustered standard error. With roughly
-30-60 countries, cluster-robust inference is used with the wild cluster bootstrap (Webb
-weights, 9,999 replications) rather than asymptotic normal, because the asymptotics are not
-reliable at this cluster count.
+**Decision rule:** two-sided test at α = 0.05, on the **restricted wild cluster bootstrap**
+(Webb weights, 9,999 replications), not on the cluster-robust t. The nominal cluster count
+overstates the effective one badly here: national unemployment swings ten points in Greece
+and one or two in Japan, so after fixed effects the top three countries carry 58% of the
+covariate's variance and the effective count is about **7 of 37**. Measured on this panel's
+own structure, cluster-t at a nominal 5% rejects 9.2% of the time, its standard error runs
+12.5% small, and its interval is 17% too narrow — which is exactly the instrument that would
+convert this study's expected null into a headline. The bootstrap's size on the same
+structure is 3.3%. The cluster-robust standard error is still reported; the bootstrap
+replaces the reference distribution, not the standard error.
 
 ## Detrending
 
 The killer confounder on the long spine is secular drift: music got shorter, louder and
 faster over 68 years for reasons unrelated to GDP. Every long-spine test therefore runs on
 cyclical deviations from trend, never on levels — HP filter, λ = 129600 monthly, with a loess
-trend as the robustness check. The country panel needs this less (date fixed effects absorb
-common trends) but the same transformation is applied for consistency, and the untransformed
-result is reported alongside.
+trend as the robustness check. That spine is a single country's time series, so there is no
+date fixed effect available to absorb the drift, and filtering is the only defence.
+
+**Amended before any run: the country panel runs on levels, not on filtered deviations.** An
+earlier version of this document applied the filter there too "for consistency". That was
+wrong on the merits — the date fixed effects already absorb every trend common across
+markets, which is what the filter would be removing, so filtering as well would sweep out
+variation twice and leave a coefficient whose meaning is hard to state. It also would have
+cost a second run under the stopping rule below, since levels and filtered are two
+specifications. Recorded here, before the specification has been executed, so the change is
+visible in git history rather than asserted afterwards.
 
 ## Secondary analyses
 

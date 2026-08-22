@@ -83,7 +83,7 @@ def test_the_weekly_fx_move_is_the_sum_of_its_daily_moves() -> None:
             "fx_log_change": [0.01, 0.02, None],
         }
     )
-    got = panel.attach_fx(weekly, rates)
+    got = panel.attach_fx(weekly, rates, minimum_days=2)
     assert got["fx_log_change"][0] == pytest.approx(0.03)
 
 
@@ -96,3 +96,60 @@ def test_markets_with_too_little_history_are_dropped() -> None:
     )
     kept = panel.require_history(frame, minimum_weeks=5)
     assert set(kept["market"]) == {"US"}
+
+
+def test_weeks_before_the_preregistered_window_are_dropped() -> None:
+    """docs/methodology.md fixes the window at 2017-01-01 onward. A single chart day from
+    the 2016-12-26 week was entering as a full observation."""
+    frame = panel.apply_window(
+        pl.DataFrame(
+            {
+                "market": ["US", "US"],
+                "week": [dt.date(2016, 12, 26), dt.date(2017, 1, 2)],
+                "days": [1, 7],
+            }
+        ),
+        last_complete=dt.date(2026, 1, 1),
+    )
+    assert frame["week"].to_list() == [dt.date(2017, 1, 2)]
+
+
+def test_a_week_that_has_not_finished_is_dropped() -> None:
+    """ "The last complete week" is a real bound: a Monday-labelled week whose seven days run
+    past the last observed date is a partial week wearing a full week's label."""
+    frame = panel.apply_window(
+        pl.DataFrame(
+            {
+                "market": ["US", "US"],
+                "week": [dt.date(2026, 8, 10), dt.date(2026, 8, 17)],
+                "days": [7, 2],
+            }
+        ),
+        last_complete=dt.date(2026, 8, 16),
+    )
+    assert frame["week"].to_list() == [dt.date(2026, 8, 10)]
+
+
+def test_weeks_observed_for_too_few_days_are_dropped() -> None:
+    """A one-day HHI and a seven-day HHI are not the same measurement, and mixing them is
+    the coverage failure this project has already met four times: a change in how much a
+    market published reading as a change in what it listened to."""
+    frame = panel.require_days(
+        pl.DataFrame({"market": ["US", "US", "US"], "week": [1, 2, 3], "days": [7, 5, 1]}),
+        minimum_days=5,
+    )
+    assert frame["days"].to_list() == [7, 5]
+
+
+def test_a_partial_fx_week_is_null_rather_than_a_smaller_move() -> None:
+    """Summing two of a week's five trading days reports a partial move as a whole one.
+    Absence stays null here, as everywhere else in this pipeline."""
+    weekly = pl.DataFrame({"market": ["TR"], "week": [dt.date(2024, 1, 1)]})
+    rates = pl.DataFrame(
+        {
+            "market": ["TR", "TR"],
+            "date": [dt.date(2024, 1, 2), dt.date(2024, 1, 3)],
+            "fx_log_change": [0.01, 0.02],
+        }
+    )
+    assert panel.attach_fx(weekly, rates, minimum_days=4)["fx_log_change"][0] is None
