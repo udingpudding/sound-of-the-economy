@@ -23,7 +23,7 @@ import polars as pl
 from pipeline import atomic, paths
 from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
-from pipeline.archive.sources import backfill, billboard, kaggle, kworb
+from pipeline.archive.sources import backfill, billboard, kaggle, kworb, oecd
 from pipeline.audit import cache, report, runner, sampling, wayback
 from pipeline.features import calibrate, crawl_audio, metadata, release_dates
 from pipeline.resolve import crawl
@@ -509,6 +509,53 @@ def cmd_release_dates(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_macro(args: argparse.Namespace) -> int:
+    """Fetch OECD harmonised unemployment for the markets the panel actually carries.
+
+    The primary covariate in docs/methodology.md. Requesting only the panel's markets keeps
+    the response small and makes the coverage gap explicit: any market the charts cover and
+    OECD does not is printed, because a silently absent country is a country dropped from
+    the analysis without a record.
+    """
+    paths.ensure_dirs()
+    chart_path = paths.NORMALIZED / "chart_entries.parquet"
+    if not chart_path.exists():
+        raise SystemExit("no chart table - run: pipeline build")
+
+    markets = set(
+        pl.scan_parquet(chart_path)
+        .filter(pl.col("market").is_not_null() & (pl.col("market") != "GLOBAL"))
+        .select("market")
+        .unique()
+        .collect()["market"]
+        .to_list()
+    )
+    alpha2_to_alpha3 = {v: k for k, v in oecd.ALPHA3_TO_ALPHA2.items()}
+    wanted = sorted(alpha2_to_alpha3[m] for m in markets if m in alpha2_to_alpha3)
+    missing = sorted(m for m in markets if m not in alpha2_to_alpha3)
+    print(f"{len(markets)} chart markets; {len(wanted)} covered by OECD")
+    if missing:
+        print(f"  not in OECD: {', '.join(missing)}")
+
+    response = httpx.get(oecd.url(wanted, start=args.start), timeout=90.0, follow_redirects=True)
+    response.raise_for_status()
+    frame = oecd.parse_unemployment(response.json())
+
+    out = paths.NORMALIZED / "macro_unemployment.parquet"
+    atomic.write_parquet(frame, out)
+    span = (
+        frame.select(pl.col("date").min().alias("lo"), pl.col("date").max().alias("hi")).row(0)
+        if frame.height
+        else ("-", "-")
+    )
+    print(
+        f"\n{frame.height:,} country-months, {frame['market'].n_unique()} markets, "
+        f"{span[0]} to {span[1]}"
+    )
+    print(f"wrote {out}")
+    return 0
+
+
 def cmd_components(_: argparse.Namespace) -> int:
     """Compute the metadata components of the Greyscale Index."""
     chart_path = paths.NORMALIZED / "chart_entries.parquet"
@@ -797,6 +844,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("release-dates", help="date the tracks the archives never dated")
     p.add_argument("--limit", type=int, default=None)
     p.set_defaults(func=cmd_release_dates)
+
+    p = sub.add_parser("macro", help="fetch OECD unemployment for the panel's markets")
+    p.add_argument("--start", default="2016-01")
+    p.set_defaults(func=cmd_macro)
 
     p = sub.add_parser("components", help="compute the metadata index components")
     p.set_defaults(func=cmd_components)
