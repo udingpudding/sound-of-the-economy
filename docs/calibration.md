@@ -1,71 +1,166 @@
 # Calibrating the audio extractor
 
 `pipeline/features/audio.py` is written on numpy and scipy, so its definitions are ours. The
-risk in owning them is being confidently wrong, and the synthetic tests cannot catch that —
-a click track really is 120 BPM, but real music is polyphonic and its periodicity is
-ambiguous in ways a click track never is.
+risk in owning them is being confidently wrong, and synthetic tests cannot catch that — a
+click track really is 120 BPM, but real music is polyphonic and its periodicity is ambiguous
+in ways a click track never is.
 
 The check: roughly 25,000 tracks in the 2023-2025 window carry Spotify's own tempo, energy
 and mode. This compares our extraction against them.
 
-**Result on a first sample of 39 overlapping tracks: components 1-3 are not yet fit to use.**
-Reported here before any of them enters an index.
+**Result: components 1 (tempo), 2 (energy) and 3 (minor-mode share) do not meet the accuracy
+an index needs.** Reported here before any of them enters one. Sections below give the
+numbers, what was tried, and the one structural defect that plausibly caps all three.
 
-## Tempo — the mechanism works, the octave choice does not
+## The corpus and the protocol
 
-| | |
-|---|---:|
-| Within 5% of Spotify | 59% |
-| Exactly half or double | 13% |
-| Neither | 28% |
-| Correlation, raw | **0.20** |
-| Correlation, after folding to the nearest octave | **0.88** |
+400 tracks sampled (seed 20260821) from the 23,578 panel tracks carrying a Spotify tempo.
+196 resolved to a playable Deezer preview; the rest could not be matched (see *Limits* below,
+this is not random). Each track was split into a **select** half (89) and a held-out
+**validate** half (107) by `sha256("tempo-calib|" + track_key)` parity, assigned before the
+first probe returned.
 
-The gap between 0.20 and 0.88 is the whole finding. The onset detection and autocorrelation
-are recovering the right periodicity; what fails is deciding *which* multiple of it to call
-the tempo. Blinding Lights came back at 86 against Spotify's 171, Perfect at 178 against 95.
+Rules were scored on `select` only, one was chosen on mechanism, and `validate` was consulted
+once. This matters: the earlier version of this document reported a 39-track sample, which is
+too small to both choose a method and test it. Every 39-track figure it quoted turned out to
+be optimistic.
 
-The log-normal prior fixed this for synthetic click tracks and does not survive real music,
-where the strongest periodicity is often the bar rather than the beat. A raw correlation of
-0.20 would enter the index as noise, and noise weighted toward slow readings is the worst
-possible failure here — slow music *is* the hypothesis.
+Onset envelopes for the corpus are cached as derived vectors so alternative rules can be
+scored without re-fetching audio. No audio is stored, here or anywhere.
 
-## Mode — worse than guessing
+## Tempo — the periodicity is right, the octave is not
 
-| | |
-|---|---:|
-| Our major share | 90% |
-| Spotify's major share | 72% |
-| Agreement | **62%** |
+Four octave-selection rules were compared. Held-out (n=107):
 
-62% looks better than a coin flip until you notice that **always answering "major" scores
-72%**. The detector is worse than a constant, so it carries negative information. Component 3
-must not be computed from it.
+| rule | within 5% | octave errors | raw r | Spearman | folded within 5% |
+|---|---:|---:|---:|---:|---:|
+| harmonic family only | 43.9% | 42.1% | -0.021 | -0.053 | 89.7% |
+| prior over raw autocorrelation | 69.2% | 8.4% | 0.109 | 0.245 | 79.4% |
+| **family x prior (shipped)** | **72.9%** | 11.2% | 0.129 | 0.229 | 86.0% |
+| smoothed autocorrelation x prior | 67.3% | 6.5% | 0.077 | 0.209 | 76.6% |
 
-The likely cause is that a Krumhansl-Schmuckler correlation over a whole 30-second chroma
-summed across frames is dominated by low-frequency energy and harmonic smear, which flattens
-the difference between the major and minor profiles.
+The shipped rule combines two mechanisms that fail separately. Peak-mass smoothing fixes a
+point-sampling fragility — the true period rarely lands on a whole number of hops, so its
+energy splits across neighbouring lags — and raises octave-folded accuracy from ~79% to ~86%.
+The log-normal prior (centre 120 BPM, width 0.9) resolves which multiple of that periodicity
+to report; without it, octave errors run at 42%.
 
-## Energy — moderate, and loudness is the better measure
+**The honest reading.** Folded accuracy near 86% says the extractor finds the right
+periodicity most of the time. Within-5% at 72.9% says it reports the wrong multiple of it
+often enough to matter. Raw correlation stays near zero because the residual misses are
+multiplicative — a track read at double tempo sits 100% away, and a handful of those flattens
+a linear correlation computed over a tempo range that is mostly 90-140 BPM.
 
-| | |
-|---|---:|
-| Our RMS vs Spotify `energy` | r = 0.55 |
-| Our `loudness_db` vs Spotify `loudness` | r = 0.68 |
+Note what the table does not say: the shipped rule is **not** the best on octave errors
+(11.2%, against 6.5% and 8.4%). It was chosen because it wins the measure the index depends
+on — agreement within 5% — trading a few more clean half/double errors for markedly fewer
+wild misses.
 
-The loudness comparison is the like-for-like one and it is the stronger of the two. Spotify's
-`energy` is a composite perceptual measure rather than an amplitude, so 0.55 is agreement
-between two different constructs and should not be read as error.
+The select half was more flattering (79.8% within 5%, 6.7% octave errors). The gap between
+79.8% and 72.9% is what a held-out split is for.
 
-## What this means
+## Mode — the bias flipped; it still does not detect mode
 
-- **Do not run the full extraction yet.** Roughly 156,000 tracks at ~2s each is a day of
-  crawling a free service for numbers that are, for mode, worse than a constant.
-- **Tempo is fixable** and worth fixing: fold candidate tempos to a canonical octave using
-  the onset envelope's own autocorrelation peaks rather than a fixed prior, then re-measure.
-- **Mode needs a different method or should be dropped.** Chroma computed per frame and
-  aggregated, restricted to a mid-frequency band, is the obvious next attempt.
-- **Loudness can proceed** as the energy component, described as loudness rather than as
-  Spotify's `energy`.
-- Re-run this calibration on a larger sample after any change. 39 tracks is enough to show
-  mode is broken; it is not enough to certify a fix.
+The original chroma summed the whole clip over the full spectrum, and returned "major" for
+91.8% of tracks. It was rebuilt to compute per frame, restrict to 100-2000 Hz, and
+L1-normalise each frame before aggregating, so that loudness stops deciding the vector.
+
+| | major recall | minor recall | balanced | Matthews corr. |
+|---|---:|---:|---:|---:|
+| before | 90.2% | 6.4% | 48.3% | -0.062 |
+| after (all 196) | 31.4% | 78.7% | 55.0% | +0.114 |
+| after (select, 89) | 30.2% | 66.7% | 48.4% | -0.033 |
+| after (validate, 107) | 32.7% | 86.2% | 59.4% | +0.225 |
+
+Minor recall went from 6/94 to 74/94 — the fix did what it was designed to do. But major
+recall collapsed from 90.2% to 31.4%. The detector traded a constant-"major" bias for a
+constant-"minor" one. Plain agreement is 54.1% across the corpus against a 52.0%
+constant-guess baseline.
+
+**Do not quote the held-out number alone.** The protocol pointed at `validate`, where the
+result looks like a real gain (61.7% agreement, Matthews +0.225). `select` says the opposite
+(44.9%, Matthews -0.033). A classifier whose Matthews correlation swings from -0.03 to +0.23
+between two random halves of one corpus is not measuring anything stable, and reporting only
+the half the protocol happened to name would be cherry-picking by accident.
+
+## Energy — the weakest agreement of the three
+
+| | r | n |
+|---|---:|---:|
+| our RMS vs Spotify `energy` | +0.489 | 196 |
+| our loudness (dB) vs Spotify `loudness` | +0.536 | 196 |
+| our loudness (dB) vs Spotify `energy` | +0.506 | 196 |
+
+Loudness-against-loudness is the closest thing to a like-for-like comparison here, and 0.54
+is weak for two measurements of nominally the same physical quantity. Spotify's `energy` is a
+learned perceptual composite rather than an amplitude measure, so it was never going to
+correlate perfectly with RMS — but `loudness` is in dB and should have.
+
+The 39-track sample put this at 0.678. It was 39 tracks.
+
+## The defect that plausibly caps all three
+
+**Nothing in the pipeline resamples.** `TARGET_SR = 22050` appears only as a default
+argument; `grep -rn resample pipeline/` returns nothing. Deezer previews decode at 44,100 Hz
+and are passed straight through at that rate, while **every test in `test_audio.py` passes
+`sr=22050` explicitly**. The synthetic suite validates a configuration production never runs.
+
+The direct consequence is frequency resolution. STFT bin spacing is `sr / FRAME`: 10.77 Hz at
+22050, **21.53 Hz at 44100**. Bins per semitone, in production:
+
+| | 100 Hz | 200 Hz | 400 Hz | 800 Hz | 1600 Hz |
+|---|---:|---:|---:|---:|---:|
+| bins per semitone at 44,100 Hz | 0.28 | 0.55 | 1.10 | 2.21 | 4.42 |
+
+Adjacent pitch classes need roughly two bins per semitone to be separable. In production that
+threshold is met only above ~800 Hz — so most of the 100-2000 Hz chroma band, including where
+vocal and harmonic fundamentals sit, is below its own resolution limit, and per-frame
+normalisation now gives those unresolvable bins equal weight with the resolvable ones.
+
+A second consequence: `PEAK_WINDOW = 2` is a halfwidth in frames, and the hop rate doubles
+with the sample rate, so the tempo smoothing verified on synthetic tracks integrates half as
+much real time in production as in the tests.
+
+This is recorded but **not fixed** — it changes the meaning of every constant and every test
+in the module at once, and doing that while other unmeasured changes were in flight is how
+the next mystery gets made. It needs its own task, with this corpus re-measured before and
+after. Until then, treat all three components' numbers as **lower bounds**, not ceilings.
+
+## Limits of this corpus
+
+- **196 of 400 sampled tracks resolved.** The failures are not random: the matcher does not
+  handle comma-separated artist credits (`"Olly, JVLI"`), which are 24% of the panel and
+  concentrated in Latin American and South Asian markets. So this corpus over-represents
+  solo-credited, US/European/Japanese repertoire, and the figures above may not transfer to
+  the markets the geographic panel most depends on.
+- **Spotify's features are a reference, not ground truth.** Their tempo and mode are
+  themselves algorithmic perceptual judgements. Where we disagree on whether a track is 76 or
+  152 BPM, both readings are often musically defensible — half-time feels are genuinely
+  ambiguous. Agreement with Spotify is the right target only because the index needs a
+  consistent convention, not because Spotify is correct.
+- The corpus is drawn from the 2023-2025 window, since that is where Spotify features exist.
+  Nothing here establishes that the extractor behaves the same on 1960s recordings.
+
+## Verdict
+
+| component | status | recommendation |
+|---|---|---|
+| 1 — tempo | 72.9% within 5% held-out; 11% octave errors | not fit as an absolute BPM series; an octave-robust formulation may be salvageable given ~86% folded accuracy |
+| 2 — energy | r = 0.54 loudness-to-loudness | weakest of the three; do not use without re-measuring after the sample-rate fix |
+| 3 — minor-mode share | Matthews +0.11, unstable across splits | drop — **unless** the sample-rate fix materially changes it, which must be measured before the decision is made final |
+
+Components 5 (catalog share) and 6 (chart concentration) need neither audio nor lyrics and
+are unaffected by any of this.
+
+## Reproducing
+
+```
+uv run pipeline calibrate
+```
+
+Reads `data/normalized/audio_features.parquet` joined to `track_features.parquet`. Note that
+the parquet holds **frozen output of whatever extractor version last crawled** — audio is
+never persisted, so editing `audio.py` does not change these numbers until a fresh crawl
+runs. The command warns when the extractor is newer than the data. That exact confusion cost
+this project a full cycle: a tempo change was "verified" by re-running the calibration, which
+returned byte-identical numbers because it was re-reading the same stale file.
