@@ -376,3 +376,83 @@ def benjamini_hochberg(p_values: list[float]) -> list[float]:
         running = min(running, p_values[index] * n / (rank + 1))
         adjusted[index] = min(running, 1.0)
     return adjusted
+
+
+@dataclass(frozen=True, slots=True)
+class MultiEstimate:
+    """Several coefficients from one fit, with cluster-robust standard errors."""
+
+    coefficients: dict[str, float]
+    standard_errors: dict[str, float]
+    n_observations: int
+    n_clusters: int
+    components: int
+
+
+def estimate_many(
+    frame: pl.DataFrame,
+    *,
+    outcome: str,
+    covariates: list[str],
+    unit: str = "market",
+    period: str = "week",
+    _max_passes: int = DEMEAN_PASSES,
+) -> MultiEstimate:
+    """Two-way fixed effects with several regressors at once, CR1 clustered by unit.
+
+    The event study needs this: its coefficients are a set of event-time dummies that must be
+    fitted jointly, because they are not orthogonal to each other and fitting them one at a
+    time would attribute each one's neighbours' effect to it.
+
+    Rank is checked rather than worked around. Event-time dummies are collinear with the
+    fixed effects unless the reference week is omitted, and a pseudo-inverse would answer
+    anyway -- splitting the effect arbitrarily across the collinear columns and looking
+    perfectly healthy while doing it.
+    """
+    columns = [outcome, *covariates]
+    usable = frame
+    for column in columns:
+        usable = usable.filter(pl.col(column).is_not_null())
+    if usable.height <= len(covariates) + 2:
+        raise ValueError(f"only {usable.height} usable rows for {outcome} on {len(covariates)}")
+
+    unit_codes = _codes(usable[unit])
+    period_codes = _codes(usable[period])
+    groups = [unit_codes, period_codes]
+
+    y = _demean(usable[outcome].to_numpy(), groups, _max_passes)
+    x = np.column_stack(
+        [_demean(usable[name].to_numpy().astype(float), groups, _max_passes) for name in covariates]
+    )
+
+    gram = x.T @ x
+    if np.linalg.matrix_rank(gram) < x.shape[1]:
+        raise ValueError("regressors are collinear after absorbing the fixed effects")
+    inverse = np.linalg.inv(gram)
+    beta = inverse @ (x.T @ y)
+    residuals = y - x @ beta
+
+    n = usable.height
+    n_units = int(unit_codes.max()) + 1
+    n_periods = int(period_codes.max()) + 1
+    components = _components(unit_codes, period_codes)
+    lost = x.shape[1] + n_units + n_periods - components
+
+    meat = np.zeros_like(gram)
+    for cluster_index in range(n_units):
+        rows = unit_codes == cluster_index
+        if not np.any(rows):
+            continue
+        score = x[rows].T @ residuals[rows]
+        meat += np.outer(score, score)
+    scale = (n_units / max(n_units - 1, 1)) * ((n - 1) / max(n - lost, 1))
+    covariance = inverse @ meat @ inverse * scale
+    errors = np.sqrt(np.maximum(np.diag(covariance), 0.0))
+
+    return MultiEstimate(
+        coefficients={name: float(b) for name, b in zip(covariates, beta, strict=True)},
+        standard_errors={name: float(e) for name, e in zip(covariates, errors, strict=True)},
+        n_observations=n,
+        n_clusters=n_units,
+        components=components,
+    )

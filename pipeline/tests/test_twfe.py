@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+
 import numpy as np
 import polars as pl
 import pytest
@@ -272,3 +274,46 @@ def test_order_of_the_input_does_not_change_any_cell_s_answer() -> None:
     straight = twfe.benjamini_hochberg(raw)
     reversed_ = twfe.benjamini_hochberg(list(reversed(raw)))
     assert straight == pytest.approx(list(reversed(reversed_)))
+
+
+def _panel_with_two_regressors(seed: int = 7) -> pl.DataFrame:
+    rng = np.random.default_rng(seed)
+    markets = [f"M{i}" for i in range(12)]
+    weeks = [dt.date(2020, 1, 6) + dt.timedelta(weeks=w) for w in range(30)]
+    rows = []
+    for m_index, market in enumerate(markets):
+        error = 0.0
+        for w_index, week in enumerate(weeks):
+            error = 0.6 * error + rng.normal(0, 0.5)
+            a = rng.normal(0, 1) + 0.3 * m_index
+            b = rng.normal(0, 1) - 0.2 * w_index
+            y = 2.0 + 1.5 * a - 0.75 * b + 0.1 * m_index + 0.05 * w_index + error
+            rows.append({"market": market, "week": week, "y": y, "a": a, "b": b})
+    return pl.DataFrame(rows)
+
+
+def test_multivariate_recovers_both_coefficients() -> None:
+    got = twfe.estimate_many(_panel_with_two_regressors(), outcome="y", covariates=["a", "b"])
+    assert got.coefficients["a"] == pytest.approx(1.5, abs=0.1)
+    assert got.coefficients["b"] == pytest.approx(-0.75, abs=0.1)
+
+
+def test_multivariate_with_one_covariate_matches_the_scalar_estimator() -> None:
+    """The scalar path is the one with tests behind it, so the matrix path has to reproduce
+    it exactly -- coefficient, standard error and cluster count -- or one of them is wrong."""
+    frame = _panel_with_two_regressors()
+    scalar = twfe.estimate(frame, outcome="y", covariate="a")
+    matrix = twfe.estimate_many(frame, outcome="y", covariates=["a"])
+    assert matrix.coefficients["a"] == pytest.approx(scalar.coefficient, rel=1e-9)
+    assert matrix.standard_errors["a"] == pytest.approx(scalar.standard_error, rel=1e-9)
+    assert matrix.n_clusters == scalar.n_clusters
+    assert matrix.n_observations == scalar.n_observations
+
+
+def test_a_collinear_regressor_is_refused_rather_than_silently_absorbed() -> None:
+    """Event-time dummies are collinear with the fixed effects unless one is omitted. A
+    pseudo-inverse would return an arbitrary split of the effect across the collinear columns
+    and look perfectly healthy."""
+    frame = _panel_with_two_regressors().with_columns((pl.col("a") * 2.0).alias("a_twice"))
+    with pytest.raises(ValueError, match=r"collinear|rank"):
+        twfe.estimate_many(frame, outcome="y", covariates=["a", "a_twice"])
