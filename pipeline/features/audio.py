@@ -74,6 +74,17 @@ TEMPO_PRIOR_WIDTH = 0.9
 #: truncated preview, and a tempo from half a second of audio is not a tempo.
 MIN_SECONDS = 5.0
 
+#: Frequency band chroma is computed over, in Hz (see ``chroma``). Below ``CHROMA_MIN_HZ``
+#: is sub-bass and kick-drum energy: loud, but poorly pitched relative to what a 2048-sample
+#: frame can resolve, and not what carries a song's harmony. Above ``CHROMA_MAX_HZ`` is
+#: hi-hat, cymbal and breath energy: broadband noise, not a pitch. Restricting to the band
+#: where fundamentals and early harmonics of a mix's melodic/harmonic content actually sit is
+#: standard practice in chroma extraction and a reasonable starting point taken directly from
+#: task-2-brief — not a value tuned against the corpus, which this component cannot be (see
+#: ``chroma``'s docstring for why).
+CHROMA_MIN_HZ = 100.0
+CHROMA_MAX_HZ = 2000.0
+
 #: Krumhansl-Schmuckler key profiles: the average distribution of pitch-class weight in
 #: major and minor tonal music. Correlating an observed chroma against all twelve rotations
 #: of both gives the key and the mode.
@@ -245,19 +256,57 @@ def estimate_tempo(y: np.ndarray, sr: int = TARGET_SR) -> float | None:
 
 
 def chroma(y: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
-    """Energy folded into twelve pitch classes, A4 = 440 Hz."""
+    """Energy folded into twelve pitch classes, A4 = 440 Hz.
+
+    Computed per frame and aggregated, rather than the earlier whole-clip sum over the full
+    spectrum, which is what task-2-brief traced the major-mode bias to. Three changes, all
+    aimed at the same target — letting pitch content, not loudness, decide the vector:
+
+    - Restricted to ``CHROMA_MIN_HZ``-``CHROMA_MAX_HZ``. The earlier version summed the
+      entire spectrum, so a track's low end — loud, harmonically smeared, and, for the
+      lowest notes, below what a 2048-sample frame resolves into a clean pitch class at all
+      — could swamp whatever the melodic/harmonic content was actually doing.
+    - Each frame is L1-normalised over the band before it is added in. Previously a single
+      loud bar (or a loud drum hit) contributed more raw energy than several quiet ones
+      combined, so the whole-clip aggregate reflected which section was loudest more than
+      which pitch classes were present. Normalising per frame gives every frame one vote
+      regardless of its volume.
+    - Magnitude is log-compressed (``log1p``) before normalising. A tonic's own upper
+      harmonics are real energy at other pitch classes — most relevantly its fifth harmonic,
+      which lands on the major third — and linear magnitude lets a loud, harmonically rich
+      frame's overtones outweigh a quiet frame's fundamental. Log compression narrows that
+      gap; it does not close it, since nothing here distinguishes a fundamental from a
+      harmonic of a different note. This is the most likely mechanism behind the reported
+      bias: summed linearly over an entire clip, a tonic's naturally-occurring fifth harmonic
+      systematically nudges the major third's pitch class upward regardless of the song's
+      real mode.
+
+    These three changes are expected — not measured — to reduce the major bias task-2-brief
+    documented (50.0% agreement with Spotify's mode against a 52.0% constant-"major"
+    baseline). They are a structural change to what the chroma vector counts, following the
+    brief's own diagnosis, not a fit to that number: this component cannot be tuned against
+    the corpus (no network access, no cached chroma; see ``estimate_key``), so whether real
+    agreement actually improves is something only a fresh corpus crawl can say.
+    """
     freqs, magnitude = _magnitude_spectrogram(y, sr)
-    weights = magnitude.sum(axis=1)
 
-    usable = freqs > 0
-    midi = 69 + 12 * np.log2(np.where(usable, freqs, 1) / 440.0)
-    pitch_class = np.rint(midi).astype(int) % 12
+    band = (freqs >= CHROMA_MIN_HZ) & (freqs <= CHROMA_MAX_HZ)
+    band_freqs = freqs[band]
+    pitch_class = np.rint(69 + 12 * np.log2(band_freqs / 440.0)).astype(int) % 12
+    log_magnitude = np.log1p(magnitude[band, :])
 
-    # bincount rather than a Python loop over bins: the loop ran once per frequency bin per
-    # track and made the extraction slower than decoding the audio.
-    return np.bincount(pitch_class[usable], weights=weights[usable], minlength=12).astype(
-        np.float64
-    )
+    frame_totals = log_magnitude.sum(axis=0)
+    active = frame_totals > 0
+    if not np.any(active):
+        return np.zeros(12, dtype=np.float64)
+    normalised = log_magnitude[:, active] / frame_totals[active]
+
+    # A (bin, pitch-class) indicator matrix turns "fold each frame's normalised bins into
+    # pitch classes, then add the frames" into one matrix multiply, rather than a Python loop
+    # over frames — the same reason bincount replaced a per-bin loop elsewhere in this
+    # module, just for a loop that would otherwise run per frame instead of per bin.
+    indicator = np.eye(12)[pitch_class]  # (n_bins_in_band, 12), one-hot per bin
+    return (indicator.T @ normalised).sum(axis=1)
 
 
 def estimate_key(chroma_vector: np.ndarray) -> tuple[int | None, str | None, float]:
@@ -265,6 +314,16 @@ def estimate_key(chroma_vector: np.ndarray) -> tuple[int | None, str | None, flo
 
     Returns ``(key, mode, confidence)``. A flat chroma — uniform energy across all twelve
     pitch classes — is noise rather than a key, and returns zero confidence.
+
+    Unchanged by task-2-brief: the correlation is a standard Pearson correlation (mean-
+    centred vector against each mean-centred, rotated profile), which is scale-invariant, so
+    it does not care that ``chroma`` now returns a differently-scaled vector than before (one
+    normalised per frame and log-compressed, rather than a raw whole-clip magnitude sum). No
+    structural problem was found in this function itself — the bias task-2-brief measured is
+    diagnosed there as coming from what ``chroma`` fed it, not from this correlation. Whether
+    that diagnosis is right, and whether the new ``chroma`` fixes it, can only be told by a
+    fresh corpus crawl (no chroma is cached, and this module cannot reach the network) — not
+    by anything this function or its tests can show on their own.
     """
     vector = np.asarray(chroma_vector, dtype=np.float64)
     if vector.sum() <= 0 or np.allclose(vector, vector[0]):
