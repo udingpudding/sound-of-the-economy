@@ -8,11 +8,14 @@ how a research project ends up with a beautiful pipeline over data that cannot s
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import logging
 import os
 import sys
 import time
+from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 import polars as pl
@@ -22,9 +25,13 @@ from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
 from pipeline.archive.sources import backfill, billboard, kaggle, kworb
 from pipeline.audit import cache, report, runner, sampling, wayback
-from pipeline.features import crawl_audio, metadata
+from pipeline.features import calibrate, crawl_audio, metadata
 from pipeline.resolve import crawl
 from pipeline.transform import normalize
+
+#: The extractor whose output `calibrate()` scores. Not imported for its code — only its
+#: mtime matters here — so editing this module never requires touching `audio.py` itself.
+AUDIO_MODULE_PATH = paths.REPO_ROOT / "pipeline" / "features" / "audio.py"
 
 
 def _configure_logging() -> None:
@@ -545,6 +552,124 @@ def cmd_audio(args: argparse.Namespace) -> int:
     return 0
 
 
+@dataclass(frozen=True, slots=True)
+class Freshness:
+    """How `data_path`'s age compares to `code_path`'s.
+
+    `calibrate()` never re-runs the extractor — it only reads whatever
+    `data/normalized/audio_features.parquet` already holds, frozen from whichever version of
+    `pipeline/features/audio.py` was live the last time the crawl ran. A change to `audio.py`
+    is invisible to a re-run of the calibration until the crawl runs again, and a tempo-
+    estimator regression was once "verified" this way: byte-identical numbers, because it was
+    the same stale parquet. This is the check that makes that unnoticeable-by-default failure
+    loud instead.
+    """
+
+    data_path: Path
+    code_path: Path
+    data_mtime: float
+    code_mtime: float
+
+    @property
+    def stale(self) -> bool:
+        """True once the extractor code postdates the data it supposedly produced."""
+        return self.code_mtime > self.data_mtime
+
+    @property
+    def age_seconds(self) -> float:
+        return abs(self.code_mtime - self.data_mtime)
+
+
+def check_freshness(data_path: Path, code_path: Path) -> Freshness:
+    """Compare a data file's mtime against the extractor code's mtime."""
+    return Freshness(
+        data_path=data_path,
+        code_path=code_path,
+        data_mtime=data_path.stat().st_mtime,
+        code_mtime=code_path.stat().st_mtime,
+    )
+
+
+def _freshness_banner(freshness: Freshness) -> str:
+    """A warning that cannot be mistaken for a footnote when it fires, and says nothing
+    extra when it doesn't."""
+    data_when = dt.datetime.fromtimestamp(freshness.data_mtime).isoformat(
+        sep=" ", timespec="seconds"
+    )
+    code_when = dt.datetime.fromtimestamp(freshness.code_mtime).isoformat(
+        sep=" ", timespec="seconds"
+    )
+
+    if not freshness.stale:
+        return (
+            f"extractor freshness: OK — {freshness.code_path} unchanged since "
+            f"{freshness.data_path.name} was written ({data_when})."
+        )
+
+    bar = "!" * 78
+    age = dt.timedelta(seconds=round(freshness.age_seconds))
+    return "\n".join(
+        [
+            bar,
+            "STALE EXTRACTION — these numbers are not about the code you have now",
+            bar,
+            f"  {freshness.code_path} last modified   {code_when}",
+            f"  {freshness.data_path} last written  {data_when}",
+            f"  the extractor is {age} newer than the data it is being scored against.",
+            "",
+            "  audio is never persisted, so calibrate() can only re-read this frozen",
+            "  parquet — it CANNOT tell you whether a change to audio.py helped or hurt.",
+            "  run `pipeline audio` to re-extract before trusting any change below.",
+            bar,
+        ]
+    )
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    """Score the audio extractor against Spotify's own track features.
+
+    Prints the extraction's freshness relative to `pipeline/features/audio.py` before
+    anything else — see `Freshness` for why that check exists at all — then the tempo, mode
+    and energy agreement statistics from `pipeline.features.calibrate.calibrate`.
+    """
+    audio_features_path = Path(args.audio_features)
+    track_features_path = Path(args.track_features)
+    for label, path in (
+        ("audio features", audio_features_path),
+        ("track features", track_features_path),
+    ):
+        if not path.exists():
+            raise SystemExit(f"missing {label} parquet: {path}")
+
+    freshness = check_freshness(audio_features_path, AUDIO_MODULE_PATH)
+    print(_freshness_banner(freshness))
+    print()
+
+    result = calibrate.calibrate(audio_features_path, track_features_path)
+
+    t = result.tempo
+    print(f"tempo    n={t.n}")
+    print(f"  raw correlation            {t.raw_correlation:.3f}")
+    print(f"  within 5%                  {t.within_5pct:.1%}")
+    print(f"  half/double share          {t.half_or_double_share:.1%}")
+    print(f"  neither                    {t.neither_share:.1%}")
+    print(f"  octave-folded correlation  {t.octave_folded_correlation:.3f}")
+
+    m = result.mode
+    print(f"\nmode     n={m.n}")
+    print(f"  agreement                  {m.agreement:.1%}")
+    print(f"  baseline (majority class)  {m.baseline_majority_share:.1%}")
+    print(f"  our major share            {m.our_major_share:.1%}")
+    print(f"  spotify major share        {m.spotify_major_share:.1%}")
+
+    e = result.energy
+    print(f"\nenergy   n={e.n}")
+    print(f"  rms vs energy correlation  {e.rms_vs_energy_correlation:.3f}")
+    print(f"  loudness correlation       {e.loudness_correlation:.3f}")
+
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     parser = argparse.ArgumentParser(prog="pipeline", description=__doc__)
@@ -590,6 +715,21 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("components", help="compute the metadata index components")
     p.set_defaults(func=cmd_components)
+
+    p = sub.add_parser("calibrate", help="score the audio extractor against Spotify's features")
+    p.add_argument(
+        "--audio-features",
+        type=Path,
+        default=calibrate.DEFAULT_AUDIO_FEATURES,
+        help="score an alternative extraction without overwriting the default one",
+    )
+    p.add_argument(
+        "--track-features",
+        type=Path,
+        default=calibrate.DEFAULT_TRACK_FEATURES,
+        help="an alternative Spotify track-features table to compare against",
+    )
+    p.set_defaults(func=cmd_calibrate)
 
     p = sub.add_parser("report", help="write docs/data-availability.md")
     p.set_defaults(func=cmd_report)
