@@ -310,14 +310,6 @@ def test_recovers_tempo_across_the_common_range(bpm: float) -> None:
     assert got == pytest.approx(bpm, rel=0.06)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known defect: STFT bins are evenly spaced in Hz while pitch classes widen "
-    "geometrically, so over 100-2000 Hz at 44,100 Hz pitch class A collects 12 of the 88 "
-    "band bins and C# collects 4. Any per-class sum of a broadband signal therefore reports "
-    "the bin grid. Two fixes were tried and rejected -- see the notes below the test. "
-    "Documented in docs/calibration.md; strict so this fails loudly once corrected.",
-)
 def test_input_with_no_pitch_content_is_not_given_a_confident_key():
     """White noise has no key. The detector should not claim one with confidence.
 
@@ -331,8 +323,9 @@ def test_input_with_no_pitch_content_is_not_given_a_confident_key():
     assert confidence < 0.3
 
 
-# Two approaches to the imbalance above were implemented and measured, and both failed. They
-# are recorded here so the next attempt does not spend itself rediscovering them.
+# Two approaches to the imbalance above were implemented and measured, and both failed,
+# before the semitone filter bank in `_pitch_class_filters` fixed it. They are recorded here
+# so that a future simplification of that filter bank does not rediscover them.
 #
 # Dividing each pitch class by its bin count. Looks like the obvious fix and inverts the bias
 # instead of removing it: a tone's energy sits in one or two bins however wide its class is,
@@ -346,15 +339,13 @@ def test_input_with_no_pitch_content_is_not_given_a_confident_key():
 # noise, and the random positive residuals that remain still accumulate in proportion to bin
 # count.
 #
-# What is left is the standard answer, which is that a linear-frequency STFT is the wrong
-# grid for this. Equal bins per pitch class means log-frequency spacing -- a constant-Q
-# transform, or a bank of per-semitone filters summed directly from the FFT. That is a real
-# change and needs measuring against the corpus, not a patch to the fold.
+# What worked was the standard answer: a linear-frequency STFT is the wrong grid, so the fold
+# was replaced by a bank of per-semitone triangular filters summed from the FFT, each
+# normalised to unit weight, over a band of exactly four octaves. See `_pitch_class_filters`.
+# It removes the bias rather than the resolution limit -- semitones below about 362 Hz are
+# still narrower than one 21.5 Hz bin, so neighbouring low classes remain correlated.
 
 
-@pytest.mark.skip(
-    reason="pins the fix, not the current behaviour; unskip with the constant-Q change"
-)
 def test_every_pitch_class_carries_equal_weight_for_flat_input():
     """The defect this fixes. STFT bins are evenly spaced in Hz while pitch classes widen
     geometrically, so over 100-2000 Hz pitch class A collects 12 bins and C# collects 4.
@@ -384,3 +375,30 @@ def test_a_triad_still_names_its_own_tonic_at_the_production_sample_rate():
     assert key == 0
     assert mode == "major"
     assert confidence > 0.5
+
+
+@pytest.mark.parametrize("sr", [22050, 32000, 44100, 48000])
+def test_the_same_music_gets_the_same_key_whatever_rate_it_arrives_at(sr: int) -> None:
+    """A preview's sample rate is a fact about its encoder, not about the music.
+
+    Before `extract` resampled, it was neither: the FFT bin width is `sr / FRAME`, so at
+    48,000 Hz a semitone near C5 spans barely one bin and the same C major triad came back
+    as E minor, while confidence slid from 0.82 at 22,050 to 0.73 at 48,000. Deezer serves
+    mostly 44,100 Hz previews, so that defect would have surfaced as a handful of tracks
+    with inexplicably wrong keys rather than as anything obviously broken.
+    """
+    root = 523.25
+    signal = sum(
+        tone(root * ratio, seconds=6.0, sr=sr) for ratio in (1.0, 2 ** (4 / 12), 2 ** (7 / 12))
+    )
+    features = audio.extract(signal, sr=sr)
+    assert features is not None
+    assert features.key == 0
+    assert features.mode == "major"
+
+
+def test_resampling_preserves_how_long_the_clip_is() -> None:
+    """Duration is reported in seconds and must survive the rate change that produces it."""
+    features = audio.extract(tone(440.0, seconds=7.0, sr=48000), sr=48000)
+    assert features is not None
+    assert features.duration_seconds == pytest.approx(7.0, abs=0.05)

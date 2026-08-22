@@ -20,15 +20,26 @@ vector, and are discarded. See docs/methodology.md.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
-#: Nominal analysis sample rate — but NOTHING RESAMPLES TO IT. This is only ever a default
-#: argument: production decodes Deezer previews and passes their native 44,100 Hz straight
-#: through, so every frequency-resolution figure implied by ``FRAME`` here is half what the
-#: code actually sees, and the test suite (which passes 22050) exercises a configuration
-#: production never runs. Recorded in docs/calibration.md and deferred to its own task.
-TARGET_SR = 22050
+#: The analysis sample rate. ``extract`` resamples every input to it, so a preview's encoder
+#: cannot change the answer: the FFT bin width is ``sr / FRAME``, and at 48,000 Hz a semitone
+#: near C5 spans barely one bin, which was enough to turn a C major triad into E minor while
+#: 44,100 Hz called it correctly.
+#:
+#: 44,100 rather than the 22,050 this constant used to name, for two reasons. It is what
+#: Deezer previews almost always decode to, so it leaves the figures already measured against
+#: the corpus standing rather than requiring every one to be re-earned. And halving the rate
+#: would halve the onset envelope's frame rate to 43 fps, where a 200 BPM track's period is
+#: 12.9 frames and half-frame quantisation is already a 3.9% tempo error.
+#:
+#: The cost is on the other side: a lower rate gives finer *relative* frequency resolution, so
+#: chroma is sharper at 22,050 (0.82 confidence on a clean triad against 0.75 at 44,100). The
+#: way to buy that back without giving up tempo resolution is a longer frame for chroma alone,
+#: which is a separate change and needs its own measurement.
+TARGET_SR = 44100
 
 FRAME = 2048
 HOP = 512
@@ -91,6 +102,16 @@ MIN_SECONDS = 5.0
 #: ``chroma``'s docstring for why).
 CHROMA_MIN_HZ = 100.0
 CHROMA_MAX_HZ = 2000.0
+
+#: The band chroma actually uses, expressed in semitones rather than Hz, because the defect
+#: this replaced was precisely that a band defined in Hz cannot contain a whole number of
+#: octaves. 48 semitones from MIDI 45 (A2, 110 Hz) to MIDI 92 (G#6, 1661 Hz): exactly four
+#: octaves, so every pitch class appears exactly four times and a flat spectrum produces a
+#: flat chroma. Both edges sit inside the CHROMA_MIN_HZ-CHROMA_MAX_HZ range above, whose
+#: reasoning still applies — this is that band rounded inward to an octave boundary.
+CHROMA_MIN_MIDI = 45
+CHROMA_OCTAVES = 4
+CHROMA_SEMITONES = 12 * CHROMA_OCTAVES
 
 #: Krumhansl-Schmuckler key profiles: the average distribution of pitch-class weight in
 #: major and minor tonal music. Correlating an observed chroma against all twelve rotations
@@ -262,6 +283,57 @@ def estimate_tempo(y: np.ndarray, sr: int = TARGET_SR) -> float | None:
     return float(60.0 * frame_rate / lag)
 
 
+@lru_cache(maxsize=8)
+def _pitch_class_filters(sr: int, n_bins: int) -> np.ndarray:
+    """A (12, n_bins) matrix folding an FFT frame into pitch classes with equal class weight.
+
+    This replaces assigning each bin to its nearest pitch class, which is what made white
+    noise come back as A minor at 0.59 confidence. STFT bins are evenly spaced in Hz while
+    pitch classes widen geometrically, so over the old 100-2000 Hz band pitch class A
+    collected 12 of the 88 bins and C# collected 4; a per-class sum therefore reported the
+    bin grid, and ``estimate_key``'s Pearson correlation is invariant to scale and offset
+    but not to a per-class multiplier.
+
+    Each of the 48 semitones in the band gets a triangular filter, one semitone wide either
+    side, whose weights sum to one. A semitone's contribution is therefore independent of how
+    many bins happen to land in it, and since the band spans exactly four octaves each pitch
+    class collects exactly four semitones. Flat input gives flat chroma by construction
+    rather than by tuning.
+
+    **The low end is smeared, not resolved.** A 2048-sample frame at 44,100 Hz has 21.5 Hz
+    bins, while a semitone at 110 Hz is 6.5 Hz wide, so semitones below about 362 Hz are
+    narrower than one bin and adjacent ones necessarily draw on the same bins. A real
+    constant-Q transform fixes that by using a longer window at low frequencies. This does
+    not: it removes the *bias* — the defect, where a class's weight tracked its bin count —
+    and leaves neighbouring low-register classes correlated. That is a resolution limit
+    rather than a systematic error, and it does not manufacture a key from noise.
+    """
+    freqs = np.fft.rfftfreq(FRAME, d=1.0 / sr)[:n_bins]
+    audible = freqs > 0
+    semitones = CHROMA_MIN_MIDI + np.arange(CHROMA_SEMITONES)
+    centres = 440.0 * 2.0 ** ((semitones - 69) / 12.0)
+
+    # Distance in semitones from each filter centre to each bin; the triangle is defined on
+    # that log-frequency axis, which is the whole point.
+    distance = np.full((CHROMA_SEMITONES, n_bins), np.inf)
+    distance[:, audible] = np.abs(12.0 * np.log2(freqs[audible][None, :] / centres[:, None]))
+    weights = np.clip(1.0 - distance, 0.0, None)
+
+    totals = weights.sum(axis=1)
+    # A semitone narrower than the bin spacing can end up with no bin inside its triangle at
+    # all. Falling back to its nearest bin keeps every semitone contributing exactly one
+    # unit, which is what makes the class totals equal.
+    for index in np.flatnonzero(totals == 0):
+        weights[index, np.argmin(distance[index])] = 1.0
+        totals[index] = 1.0
+    weights /= totals[:, None]
+
+    folded = np.zeros((12, n_bins))
+    for index, semitone in enumerate(semitones):
+        folded[semitone % 12] += weights[index]
+    return folded
+
+
 def chroma(y: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
     """Energy folded into twelve pitch classes, A4 = 440 Hz.
 
@@ -297,12 +369,13 @@ def chroma(y: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
     linear in Hz while pitch classes widen geometrically, so pitch class A collects 12 of the
     88 band bins and C# collects 4, and input with no pitch content inherits that shape.
     """
-    freqs, magnitude = _magnitude_spectrogram(y, sr)
+    _, magnitude = _magnitude_spectrogram(y, sr)
+    filters = _pitch_class_filters(sr, magnitude.shape[0])
 
-    band = (freqs >= CHROMA_MIN_HZ) & (freqs <= CHROMA_MAX_HZ)
-    band_freqs = freqs[band]
-    pitch_class = np.rint(69 + 12 * np.log2(band_freqs / 440.0)).astype(int) % 12
-    log_magnitude = np.log1p(magnitude[band, :])
+    # Per-frame weighting happens on the band the filters cover, so a frame's one vote is
+    # decided by its in-band content rather than by energy the filters will discard.
+    in_band = filters.sum(axis=0) > 0
+    log_magnitude = np.log1p(magnitude[in_band, :])
 
     frame_totals = log_magnitude.sum(axis=0)
     active = frame_totals > 0
@@ -310,12 +383,9 @@ def chroma(y: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
         return np.zeros(12, dtype=np.float64)
     normalised = log_magnitude[:, active] / frame_totals[active]
 
-    # A (bin, pitch-class) indicator matrix turns "fold each frame's normalised bins into
-    # pitch classes, then add the frames" into one matrix multiply, rather than a Python loop
-    # over frames — the same reason bincount replaced a per-bin loop elsewhere in this
-    # module, just for a loop that would otherwise run per frame instead of per bin.
-    indicator = np.eye(12)[pitch_class]  # (n_bins_in_band, 12), one-hot per bin
-    return (indicator.T @ normalised).sum(axis=1)
+    # One matrix multiply for "fold each frame's normalised bins into pitch classes, then add
+    # the frames", rather than a Python loop over frames.
+    return (filters[:, in_band] @ normalised).sum(axis=1)
 
 
 def estimate_key(chroma_vector: np.ndarray) -> tuple[int | None, str | None, float]:
@@ -358,12 +428,34 @@ def estimate_key(chroma_vector: np.ndarray) -> tuple[int | None, str | None, flo
     return key, mode_name, max(0.0, score)
 
 
+def _resample(y: np.ndarray, sr: int, target: int = TARGET_SR) -> np.ndarray:
+    """Rate-convert to the analysis rate, exactly and cheaply when the rates are commensurate.
+
+    ``resample_poly`` on the gcd-reduced ratio is a polyphase FIR, which is both faster and
+    less prone to edge artefacts than an FFT resampler on clips this short. 44,100 and 48,000
+    reduce to 147/160, so even the awkward case stays a rational conversion.
+    """
+    if sr == target:
+        return y
+    from math import gcd
+
+    from scipy.signal import resample_poly
+
+    divisor = gcd(int(sr), int(target))
+    return resample_poly(y, int(target) // divisor, int(sr) // divisor).astype(np.float64)
+
+
 def extract(y: np.ndarray, sr: int = TARGET_SR) -> AudioFeatures | None:
     """Every component from one decoded preview, or ``None`` if it is too short to measure."""
     mono = _mono(np.asarray(y, dtype=np.float64))
     duration = mono.size / sr
     if duration < MIN_SECONDS:
         return None
+
+    # Duration is taken from the original rate, before resampling, because it is a fact about
+    # the recording; everything below is a measurement and belongs at one common rate.
+    mono = _resample(mono, sr)
+    sr = TARGET_SR
 
     key, mode_name, confidence = estimate_key(chroma(mono, sr))
     return AudioFeatures(
