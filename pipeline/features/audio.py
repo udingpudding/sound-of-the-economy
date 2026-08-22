@@ -58,9 +58,11 @@ N_HARMONICS = 4
 #:
 #: Restored in task-1-fix-1 after being measured against 196 real tracks with Spotify's own
 #: tempo as ground truth. The family score alone made an octave error on 42% of the held-out
-#: half of that corpus (against 8% for this prior alone, pre-family-score); the two combined
-#: made 11%, the best of anything measured. The family score cannot resolve the octave by
-#: itself — see ``_harmonic_family_score`` for why the argument that it could was wrong. The
+#: half of that corpus, against 8.4% for the pre-Task-1 code — which paired this prior with
+#: the raw, unsmoothed autocorrelation and no family score. The prior has never been measured
+#: in isolation, and could not be: with no audio-dependent term it would return the candidate
+#: nearest 120 BPM for every track. The family score cannot resolve the octave by itself —
+#: see ``_harmonic_family_score`` for why the argument that it could was wrong. The
 #: prior is not a fudge factor standing in for that gap: 120 BPM is the empirical centre of
 #: the tempo listeners spontaneously tap to (the "preferred tempo" effect), and Spotify's own
 #: ground truth is itself a perceptual judgement, so a perceptual prior is measuring the same
@@ -196,12 +198,20 @@ def estimate_tempo(y: np.ndarray, sr: int = TARGET_SR) -> float | None:
     The octave — which multiple of the detected periodicity to report — is chosen by each
     candidate lag's harmonic-family score (see ``_harmonic_family_score``) multiplied by a
     log-normal prior over plausible tempos (``TEMPO_PRIOR_CENTRE``/``TEMPO_PRIOR_WIDTH``).
-    Neither carries the decision alone: measured against 196 real tracks, the family score
-    by itself made an octave error on 42% of held-out tracks, the prior by itself on 8%, and
-    the two combined on 11% while also raising within-5%-of-Spotify agreement above either
-    alone (see the constants' docstrings and ``task-1-fix-1-report.md``). ``MIN_BPM``/
-    ``MAX_BPM`` still bound the search: without *some* bound it would happily wander to a
-    candidate's tenth harmonic.
+    Neither carries the decision alone. Measured against 196 real tracks, on the held-out
+    half: the family score by itself made an octave error on 42%, the pre-Task-1 code (this
+    prior over the raw, unsmoothed autocorrelation) on 8.4%, smoothing plus this prior
+    without the family score on 6.5%, and the two combined on 11.2%.
+
+    Note what that last pair says: the combination is NOT the best on octave errors alone.
+    It was chosen because it wins the measures the index actually depends on — agreement
+    within 5% of Spotify (72.9%, against 69.2% and 67.3%), raw correlation, and folded
+    accuracy. It trades a few more clean half/double errors for markedly fewer wild misses.
+    See ``task-1-fix-1-report.md`` and ``docs/calibration.md``.
+
+    ``MIN_BPM``/``MAX_BPM`` still bound the search. Without *some* bound it would run into
+    the near-zero lags, where the autocorrelation is largest for reasons that have nothing
+    to do with a beat.
     """
     envelope = onset_envelope(y, sr)
     if envelope.size < 8 or not np.any(envelope > 0):
