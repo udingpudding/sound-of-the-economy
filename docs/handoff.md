@@ -246,3 +246,79 @@ MusicBrainz identity crawl: 19% of the 32,683 Billboard tracks, covering 42.6% o
 rows (it runs most-charted-first, so coverage front-loads). ~3 days to complete at its
 current rate. It targets the Billboard spine only, where comma credits are 1.5% of rows, so
 the comma fix does not require restarting it.
+
+---
+
+## Update — 2026-08-22: the analysis chain is built; one action remains
+
+Everything between raw charts and a result now exists. The next action is a single command
+that has not been run.
+
+### The state of each piece
+
+| piece | state |
+|---|---|
+| chart panel | 23.2M rows, 74 markets, 1958-2026 |
+| release dates | 16,045 crawled; ~70% of 2017-2021 rows now carry a real date |
+| components | HHI + catalog share, recomputed over the full panel |
+| macro | OECD unemployment (37 markets, monthly) + ECB daily FX (29 markets) |
+| analysis frame | `data/public/panel.parquet` — 21,222 market-weeks; **9,200 with both HHI and unemployment across 37 markets, 2017-01-02 to 2026-03-16** |
+| estimator | `pipeline/analysis/twfe.py` — two-way FE, CR1, restricted wild cluster bootstrap, permutation gate |
+| preregistration | `docs/methodology.md`, committed before any test, amended twice before any run |
+
+### The next action
+
+Run the preregistered primary specification, **once**:
+
+```python
+from pipeline.analysis import twfe
+import polars as pl
+frame = pl.read_parquet("data/public/panel.parquet")
+result = twfe.estimate(frame, outcome="hhi", covariate="unemployment_rate", bootstrap=True)
+placebo = twfe.permutation_test(frame, outcome="hhi", covariate="unemployment_rate", draws=1000)
+```
+
+Report `result.coefficient`, `result.standard_error`, `result.bootstrap_p_value` and
+`result.bootstrap_interval` — **not** `p_value` or `confidence_interval`, which are the
+cluster-t versions the preregistration explicitly does not use. Check `placebo.mean_placebo_
+coefficient` is near zero before believing anything: a placebo distribution off-centre means
+the specification itself produces the effect.
+
+The stopping rule means this runs once. If it runs again, every run gets reported in order
+with what changed between them.
+
+### Why the inference is what it is
+
+A review found cluster-robust t anti-conservative on this panel: after fixed effects the top
+three countries carry 58% of the covariate variance, so the effective cluster count is about
+7 of 37, and cluster-t at nominal 5% rejects 9.2% of the time with an interval 17% too
+narrow. That is the instrument that would turn this study's expected null into a headline.
+Hence the wild cluster bootstrap. Do not quietly revert to the t p-value because it is
+smaller.
+
+### Known-open, in rough value order
+
+1. **ARS and UAH have no macro covariate at all.** Argentina and Ukraine are the strongest
+   natural experiments in the panel and currently contribute no identification. Central-bank
+   series exist; neither is wired. `docs/macro-coverage.md` records what was checked.
+2. **Two audio defects**, both recorded in `docs/calibration.md` with two failed fixes each
+   for the chroma one: nothing resamples (production 44.1 kHz, tests 22.05 kHz), and chroma's
+   linear-frequency grid gives pitch class A three times C#'s share of bins. Tempo is usable
+   at 81.1% out-of-sample regardless; mode is dropped.
+3. **No per-market feature-coverage audit exists.** `docs/data-availability.md` is
+   Billboard-by-decade. Given geography carries the identification, this gap is worth closing
+   before results are written up.
+4. **MusicBrainz identity crawl** is at ~19% of the Billboard spine, covering 42.6% of chart
+   rows (most-charted-first). Resumable; unaffected by the comma fix, since Billboard credits
+   are 1.5% comma-separated.
+
+### Documents, and which is authoritative for what
+
+- `docs/methodology.md` — the preregistration. Authoritative for the specification.
+- `docs/calibration.md` — what the audio extractor can and cannot measure, with the corpus
+  and a script that reproduces every published figure.
+- `docs/components.md` — why catalog share is two series and HHI is geographically narrow
+  after 2022.
+- `docs/macro-coverage.md` — what macro data exists, what was checked and rejected, and why
+  the panel is narrower than the chart data.
+- `docs/handoff.md` — this file. Start here.
