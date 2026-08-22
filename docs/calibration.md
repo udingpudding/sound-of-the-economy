@@ -110,10 +110,12 @@ The 39-track sample put this at 0.678. It was 39 tracks.
 
 **Nothing in the pipeline resamples.** `TARGET_SR = 22050` appears only as a default
 argument; `grep -rn resample pipeline/` returns nothing. Deezer previews decode at 44,100 Hz
-and are passed straight through at that rate, while **every call in `test_audio.py` to a
-function that takes a sample rate passes `sr=22050`** (the other 8 of its 22 tests exercise
-functions with no rate argument). Nothing in the suite exercises 44,100 Hz, so it validates a
-configuration production never runs.
+and are passed straight through at that rate, while **the synthetic suite almost entirely
+exercises `sr=22050`**: of the 23 tests in `test_audio.py`, 8 call functions that take no
+sample rate at all, 14 pass `sr=22050`, and exactly one — the strict `xfail` pinning the
+chroma bin imbalance described below — deliberately passes `sr=44100` to reproduce the
+production configuration. So apart from that single pinned defect, nothing in the suite runs
+at the rate production uses.
 
 The direct consequence is frequency resolution. STFT bin spacing is `sr / FRAME`: 10.77 Hz at
 22050, **21.53 Hz at 44100**. Bins per semitone, in production:
@@ -161,7 +163,9 @@ major followed by twenty-four seconds of an inaudible -80 dBFS floor comes back 
 **This, not the sample rate, is the likelier explanation of the constant-"minor" result
 above**, and it is why the recommendation for component 3 must not be settled by the
 resampling fix alone. Re-measured at 22,050 Hz the same white noise still reads A minor
-(confidence 0.39): halving the bin width halves the pull and changes nothing else. A
+(confidence 0.375, using the same recipe as the pinned test — `default_rng(0)`, ten seconds
+of `normal(0, 0.1)` — at the halved rate): halving the bin width halves the pull and changes
+nothing else. A
 re-measurement that changed only the sample rate would come back with the same minor bias and
 no explanation for it.
 

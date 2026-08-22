@@ -4,7 +4,8 @@ This is a one-off analysis script, not part of the pipeline. It exists so the nu
 in that document can be checked by someone else: it recomputes every published figure from
 ``data/public/calibration_corpus.parquet`` and ``calibration_envelopes.npz``, both committed.
 
-The envelopes are onset-strength vectors (~1.3k float32 each) — a derived feature, not audio,
+The envelopes are onset-strength vectors (about 2.6k float32 each at the
+44,100 Hz production rate) — a derived feature, not audio,
 and not invertible to audio. They are stored because the tempo comparison scores four
 octave-selection rules against each other, and re-deriving them would otherwise mean
 re-fetching 196 previews from Deezer whose URLs have long since expired.
@@ -106,9 +107,11 @@ def main() -> None:
     envelopes = np.load(ENVELOPES)
     frame_rate = PRODUCTION_SR / HOP
 
-    print(f"corpus: {corpus.height} tracks "
-          f"({corpus.filter(pl.col('split') == 'select').height} select / "
-          f"{corpus.filter(pl.col('split') == 'validate').height} validate)\n")
+    print(
+        f"corpus: {corpus.height} tracks "
+        f"({corpus.filter(pl.col('split') == 'select').height} select / "
+        f"{corpus.filter(pl.col('split') == 'validate').height} validate)\n"
+    )
 
     predictions: dict[str, list[float]] = {}
     truth: list[float] = []
@@ -133,21 +136,27 @@ def main() -> None:
         print(f"  {'rule':<34}{'within5':>9}{'octave':>9}{'raw r':>9}{'folded':>9}")
         for name, values in predictions.items():
             s = _tempo_scores(np.array(values)[mask], truth_array[mask])
-            print(f"  {name:<34}{s['within5']:>8.1%}{s['octave']:>9.1%}"
-                  f"{s['r']:>9.3f}{s['folded']:>9.1%}")
+            print(
+                f"  {name:<34}{s['within5']:>8.1%}{s['octave']:>9.1%}"
+                f"{s['r']:>9.3f}{s['folded']:>9.1%}"
+            )
         print()
 
     mode = corpus.filter(pl.col("mode_after").is_in(["major", "minor"]))
     print(f"MODE (n={mode.height})")
     print(f"  {'':<22}{'major rec':>11}{'minor rec':>11}{'balanced':>10}{'MCC':>8}")
-    for label, frame in (("before, all", mode), ("after, all", mode),
-                         ("after, select", mode.filter(pl.col("split") == "select")),
-                         ("after, validate", mode.filter(pl.col("split") == "validate"))):
+    for label, frame in (
+        ("before, all", mode),
+        ("after, all", mode),
+        ("after, select", mode.filter(pl.col("split") == "select")),
+        ("after, validate", mode.filter(pl.col("split") == "validate")),
+    ):
         column = "mode_before" if label.startswith("before") else "mode_after"
-        s = _mode_scores(np.array(frame["spotify_mode"] == 1),
-                         np.array(frame[column] == "major"))
-        print(f"  {label:<22}{s['major_recall']:>10.1%}{s['minor_recall']:>11.1%}"
-              f"{s['balanced']:>10.1%}{s['mcc']:>+8.3f}")
+        s = _mode_scores(np.array(frame["spotify_mode"] == 1), np.array(frame[column] == "major"))
+        print(
+            f"  {label:<22}{s['major_recall']:>10.1%}{s['minor_recall']:>11.1%}"
+            f"{s['balanced']:>10.1%}{s['mcc']:>+8.3f}"
+        )
 
     print("\nENERGY (n=%d)" % corpus.height)
     for label, ours, theirs in (
