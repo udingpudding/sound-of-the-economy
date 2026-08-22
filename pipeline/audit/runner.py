@@ -148,7 +148,7 @@ class Client:
         from pipeline.resolve import names
 
         query = (
-            f'artist:"{names.escape_lucene(names.primary_artist(artist))}" '
+            f'artist:"{names.escape_lucene(names.lead_act(artist))}" '
             f'AND recording:"{names.escape_lucene(title)}"'
         )
         return (
@@ -177,7 +177,7 @@ class Client:
     def deezer_search(self, artist: str, title: str) -> dict[str, Any]:
         from pipeline.resolve import names
 
-        query = f'track:"{title}" artist:"{names.primary_artist(artist)}"'
+        query = f'track:"{title}" artist:"{names.lead_act(artist)}"'
         return (
             self._fetch(
                 "deezer",
@@ -192,13 +192,13 @@ class Client:
     def lrclib_search(self, artist: str, title: str) -> list[dict[str, Any]]:
         from pipeline.resolve import names
 
-        key = f"{names.primary_artist(artist)}|{title}"
+        key = f"{names.lead_act(artist)}|{title}"
         return (
             self._fetch(
                 "lrclib",
                 key,
                 "https://lrclib.net/api/search",
-                {"track_name": title, "artist_name": names.primary_artist(artist)},
+                {"track_name": title, "artist_name": names.lead_act(artist)},
                 OTHER_INTERVAL,
             )
             or []

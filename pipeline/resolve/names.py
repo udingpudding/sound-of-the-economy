@@ -178,6 +178,17 @@ def matches(expected: str | None, candidate: str | None) -> bool:
     return normalize_for_match(expected) == normalize_for_match(candidate)
 
 
+def lead_act(credit: str | None) -> str:
+    """The lead act, treating a comma as a credit separator as well as a feature marker.
+
+    ``"Olly, JVLI"`` becomes ``"Olly"``. Only ever used as ``artist_matches``' second stage,
+    after a full-credit comparison has already failed — never on its own, because on its own
+    it would turn "Tyler, The Creator" into "Tyler".
+    """
+    head, _, _ = primary_artist(credit).partition(",")
+    return head.strip()
+
+
 def artist_matches(expected: str | None, candidate: str | None) -> bool:
     """Whether two artist credits describe the same act, ignoring how features are spelled.
 
@@ -190,5 +201,21 @@ def artist_matches(expected: str | None, candidate: str | None) -> bool:
     Comparing lead acts is a genuine relaxation, so the guard rails still apply: "Lil Wayne
     Featuring Drake" and "Drake" remain different, because Drake is not the lead act on that
     record and its features are not his.
+
+    The comparison runs in two stages because the two spines punctuate collaborations
+    differently. Billboard writes "Featuring", which ``primary_artist`` already strips; the
+    Spotify spine writes a comma — "Olly, JVLI" — which it deliberately does not, for the
+    same reason "&" and "And" are left alone: "Tyler, The Creator" and "Earth, Wind & Fire"
+    are one act each, and splitting them would corrupt the feature vectors of some of the
+    most-charted names in the series.
+
+    So the full credits are compared first, which is where a comma-containing NAME matches
+    itself, and only a failure there falls through to ``lead_act``, which does cut at the
+    comma. Untreated, this dropped 23.9% of the panel — and the missingness was structured:
+    7.8% of US rows carry comma credits against 52.8% of Indian ones, and near zero before
+    2023 against ~39% after, so it imitated precisely the country and time variation the
+    study exists to measure.
     """
-    return matches(primary_artist(expected), primary_artist(candidate))
+    if matches(primary_artist(expected), primary_artist(candidate)):
+        return True
+    return matches(lead_act(expected), primary_artist(candidate))

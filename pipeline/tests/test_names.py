@@ -85,3 +85,49 @@ def test_escapes_lucene_syntax_in_queries(raw: str, expected: str) -> None:
     not a typo, it is a syntax error that returns zero results — which would look exactly
     like 'this song is not in the database'."""
     assert names.escape_lucene(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("credit", "candidate"),
+    [
+        ("Olly, JVLI", "Olly"),
+        ("JóiPé, Króli, USSEL", "JóiPé"),
+        ("5MIINUST, villemdrillem", "5MIINUST"),
+        ("Guilherme & Benuto, Wesley Safadão", "Guilherme & Benuto"),
+    ],
+)
+def test_comma_separated_collaborations_match_their_lead_act(credit: str, candidate: str) -> None:
+    """The Spotify spine credits collaborations with commas, where Billboard writes
+    "Featuring". Both name a lead act and its guests, so both must reduce to the lead.
+
+    Untreated this silently dropped 23.9% of the panel — and not randomly: comma credits run
+    at 7.8% in the US against 52.8% in India, and near zero before 2023 against ~39% after,
+    so the missingness imitated exactly the country and time variation the study measures.
+    """
+    assert names.artist_matches(credit, candidate)
+
+
+@pytest.mark.parametrize(
+    "name", ["Tyler, The Creator", "Earth, Wind & Fire", "Emerson, Lake & Palmer"]
+)
+def test_single_acts_whose_names_contain_commas_still_match_themselves(name: str) -> None:
+    """The reason `primary_artist` is not simply taught to split on commas.
+
+    These are one act each, not a lead plus guests. The full credit is compared first and
+    matches here, so the comma rule never runs for them.
+    """
+    assert names.artist_matches(name, name)
+
+
+def test_a_guest_artist_still_does_not_match_the_record() -> None:
+    """The lead-act guarantee, which the comma rule must not weaken: a featured artist's
+    credit is not their record, however it is punctuated."""
+    assert not names.artist_matches("Bad Bunny, Drake", "Drake")
+    assert not names.artist_matches("Lil Wayne Featuring Drake", "Drake")
+
+
+def test_a_solo_credit_does_not_match_a_collaboration() -> None:
+    """The comma is cut on the chart side only. Deezer returns the primary artist alone, so
+    a two-sided cut would buy nothing and would let a solo chart entry match a different,
+    collaborative recording."""
+    assert not names.artist_matches("Drake", "Drake, Bad Bunny")
