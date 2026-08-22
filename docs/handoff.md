@@ -122,3 +122,66 @@ model allocation are in `.superpowers/sdd/2026-08-21-audio-extractor-fixes/progr
 
 Also still running in the background, unaffected: the MusicBrainz identity crawl and the
 Internet Archive backfill. Both resumable; see the commands above.
+
+---
+
+## Update — 2026-08-21, evening: the audio initiative finished, and two bigger findings
+
+### The audio-extractor initiative is done, and the answer is no
+
+All three tasks completed and reviewed. `docs/calibration.md` is the deliverable and the
+place to start. Summary of where the index components stand:
+
+| component | held-out result | status |
+|---|---|---|
+| 1 — tempo | 72.9% within 5%, 11% octave errors | misses the 75% bar; ~86% folded accuracy means an octave-robust form may be salvageable |
+| 2 — energy | r = 0.54 loudness-to-loudness | weakest of the three |
+| 3 — minor-mode share | Matthews +0.11, unstable across splits | drop, unless the sample-rate defect below explains it |
+
+The 39-track calibration sample was replaced by a 196-track corpus with a preregistered
+89/107 select/validate split. Every 39-track figure it had reported was optimistic.
+
+**Do not run `pipeline audio` at scale.** The 156k-track crawl is still deferred, and it is
+now more clearly premature than before: it would freeze a known-unfit extractor's output
+into the production parquet. `pipeline calibrate` prints a loud banner when the extractor
+postdates the data, which it currently does.
+
+### Two findings that matter more than the initiative did
+
+**1. Comma-credited artists never resolve.** `names.primary_artist` handles Billboard-style
+credits ("Drake Featuring 21 Savage") but not the comma-separated form the Spotify spine
+uses ("Olly, JVLI"), so `artist_matches` fails and the track gets no ISRC, no preview, no
+audio, no lyrics. That is **37,295 of 156,182 distinct panel tracks (23.9%)**, and the
+missingness is structured on both axes the study identifies from: 7.8% comma-credited in the
+US against 52.8% in India and 52.4% in Chile, and ~0.7% before 2023 against ~39% after.
+Country and date fixed effects cannot absorb it, because collaborations are not a random
+musical subset. This is the third bug in this project whose shape mimics a real trend.
+Fix sketch: match the full credit string OR any comma-separated segment, full string first
+so "Tyler, The Creator" and "Earth, Wind & Fire" survive. Needs its own task and tests.
+
+**2. Nothing resamples.** `TARGET_SR = 22050` appears only as a default argument;
+`grep -rn resample pipeline/` returns nothing. Production decodes Deezer previews at
+44,100 Hz, while every test in `test_audio.py` passes `sr=22050` explicitly — so the
+synthetic suite has been validating a configuration production never runs. This is very
+likely why two separate fixes passed every synthetic test and then failed on real music.
+Chroma is the worst hit: at 44,100 Hz the band needs ~2 STFT bins per semitone to separate
+pitch classes and only clears that above ~800 Hz, so most of the 100-2000 Hz chroma band
+sits below its own resolution limit. All three components' numbers are **lower bounds**
+until this is fixed. Fix sketch: resample on decode (makes every existing constant and test
+honest at once); a longer chroma FFT is a separate, separately-measured change.
+
+### Background jobs
+
+The Internet Archive backfill **finished** — all 15 markets, ~830k rows
+(`us` 593 chart days, `global` 686, down to `in` 129). The MusicBrainz identity crawl is
+still running and is resumable.
+
+### Suggested order from here
+
+1. Fix comma-credit matching, then re-measure coverage — it changes what every later number
+   is computed over, so it comes first.
+2. Fix resampling, re-measure the three audio components once, and settle whether mode is
+   permanently out.
+3. Build components 5 and 6 (catalog share, chart concentration). They need neither audio
+   nor lyrics, are unaffected by any of the above, and were always the defensible core.
+4. Preregister `docs/methodology.md` before any statistics.
