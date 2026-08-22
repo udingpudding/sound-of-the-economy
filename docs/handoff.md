@@ -188,3 +188,61 @@ still running and is resumable.
 3. Build components 5 and 6 (catalog share, chart concentration). They need neither audio
    nor lyrics, are unaffected by any of the above, and were always the defensible core.
 4. Preregister `docs/methodology.md` before any statistics.
+
+---
+
+## Update — 2026-08-21, late: comma fix, and what re-measuring changed
+
+### The comma-credit bug is fixed (0da67b7)
+
+`artist_matches` compares full credits first, then falls back to `lead_act`, which cuts at
+the first comma — on the chart side only. All four search sites (MusicBrainz, Deezer,
+LRCLIB's query and its cache key) were also asking for the whole credit string, which was
+the half that mattered: verifying a result is worthless if the search never returns it.
+
+Measured on the 204 corpus tracks that had failed: **149 now resolve (73%)**, zero matches
+where Deezer's artist does not contain the chart lead act.
+
+### Tempo passes after all — the corpus was biased by the bug
+
+The calibration corpus had been assembled with the broken matcher, so it over-represented
+solo-credited Western repertoire. Re-crawling the failures added 148 tracks that form a
+clean out-of-sample cohort. **Tempo scores 81.1% within 5% there, against a 75% bar it was
+recorded as failing at 72.9%.** Component 1 is usable. Mode is settled the other way: its
+out-of-sample Matthews correlation is +0.060, confirming the encouraging +0.225 held-out
+figure was noise. See `docs/calibration.md`.
+
+### Components 5 and 6 are NOT the safe pair I called them (a53113f)
+
+Full write-up in `docs/components.md`. Two problems:
+
+- **Catalog share is ~97% wrong before 2023.** It needs a release date per track; published
+  dates arrive only with the 2023-2025 archive, and the first-charted fallback calls 96.9%
+  of catalog rows new. A catalog track re-entering the charts is exactly a track whose first
+  panel appearance is recent — so the fallback is anti-correlated with what it estimates,
+  not merely noisy. The apparent rise from 0.008 (2017) to 0.210 (2023) is release dates
+  arriving, not a trend. `catalog_reliable` rates 2019-2022 at 91-100% and does not catch
+  it; that flag measures panel depth, not date quality.
+- **HHI needs stream counts, and `kaggle_modern` has none.** Zero of its 2.09M rows carry
+  streams, so 2023-2025 concentration is computable only for the 15 markets the Internet
+  Archive backfill covered — the 3-13% coverage in the components table.
+
+### Highest-value work remaining, in order
+
+1. **Real release dates for pre-2023 tracks.** This is what unblocks component 5, and both
+   sources are already wired: Deezer returns `release_date` on track detail (the audio crawl
+   already stores it) and MusicBrainz has first-release dates. Neither has run at the needed
+   scale. Until it does, component 5 is defensible from 2023 only.
+2. **Backfill more markets from the Internet Archive** to widen HHI's recent-window reach.
+   The machinery is resumable and covered 15 markets in ~14 hours.
+3. **Fix the two audio defects** (nothing resamples; chroma's per-pitch-class bin imbalance)
+   and re-measure once. Tempo is usable now but both numbers are lower bounds.
+4. **Preregister `docs/methodology.md`** before any statistics, stating the usable window per
+   component — 2023+ for catalog share, 15 markets for recent HHI.
+
+### Still running
+
+MusicBrainz identity crawl: 19% of the 32,683 Billboard tracks, covering 42.6% of chart
+rows (it runs most-charted-first, so coverage front-loads). ~3 days to complete at its
+current rate. It targets the Billboard spine only, where comma credits are 1.5% of rows, so
+the comma fix does not require restarting it.
