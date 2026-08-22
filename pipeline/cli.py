@@ -23,7 +23,7 @@ import polars as pl
 from pipeline import atomic, paths
 from pipeline.archive import store
 from pipeline.archive.fetcher import Fetcher
-from pipeline.archive.sources import backfill, billboard, kaggle, kworb, oecd
+from pipeline.archive.sources import backfill, billboard, fx, kaggle, kworb, oecd
 from pipeline.audit import cache, report, runner, sampling, wayback
 from pipeline.features import calibrate, crawl_audio, metadata, release_dates
 from pipeline.resolve import crawl
@@ -509,6 +509,32 @@ def cmd_release_dates(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fetch_fx(start: str) -> None:
+    """Daily FX against the dollar, for the markets OECD unemployment does not reach.
+
+    Fetched a year at a time: the range endpoint is happy to serve a decade in one response,
+    but a decade in one response is also a decade lost to one timeout.
+    """
+    first = dt.date.fromisoformat(f"{start}-01" if len(start) == 7 else start)
+    today = dt.date.today()
+    frames = []
+    year = first.year
+    while year <= today.year:
+        lo = max(first, dt.date(year, 1, 1))
+        hi = min(today, dt.date(year, 12, 31))
+        response = httpx.get(fx.url(lo, hi), timeout=90.0, follow_redirects=True)
+        response.raise_for_status()
+        frames.append(fx.parse_rates(response.json()))
+        year += 1
+
+    rates = fx.with_log_change(pl.concat(frames, how="vertical")) if frames else pl.DataFrame()
+    out = paths.NORMALIZED / "macro_fx.parquet"
+    atomic.write_parquet(rates, out)
+    if rates.height:
+        print(f"{rates.height:,} market-days of FX, {rates['market'].n_unique()} markets")
+    print(f"wrote {out}")
+
+
 def cmd_macro(args: argparse.Namespace) -> int:
     """Fetch OECD harmonised unemployment for the markets the panel actually carries.
 
@@ -543,6 +569,7 @@ def cmd_macro(args: argparse.Namespace) -> int:
 
     out = paths.NORMALIZED / "macro_unemployment.parquet"
     atomic.write_parquet(frame, out)
+    _fetch_fx(args.start)
     span = (
         frame.select(pl.col("date").min().alias("lo"), pl.col("date").max().alias("hi")).row(0)
         if frame.height
