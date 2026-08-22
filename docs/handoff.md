@@ -266,26 +266,23 @@ that has not been run.
 | estimator | `pipeline/analysis/twfe.py` — two-way FE, CR1, restricted wild cluster bootstrap, permutation gate |
 | preregistration | `docs/methodology.md`, committed before any test, amended twice before any run |
 
-### The next action
+### The primary specification has been run
 
-Run the preregistered primary specification, **once**:
+**It is done. Do not run it again.** `docs/results.md` is the result; the stopping rule means
+any further execution has to be reported alongside it with what changed.
 
-```python
-from pipeline.analysis import twfe
-import polars as pl
-frame = pl.read_parquet("data/public/panel.parquet")
-result = twfe.estimate(frame, outcome="hhi", covariate="unemployment_rate", bootstrap=True)
-placebo = twfe.permutation_test(frame, outcome="hhi", covariate="unemployment_rate", draws=1000)
-```
+The headline is a **null**, which is what the preregistration predicted and defined in advance
+as publishable: β = +6.52 × 10⁻⁵ HHI per percentage point of unemployment, bootstrap
+p = 0.681, 95% interval [−1.63, +2.93] × 10⁻⁴, on 9,200 market-weeks across 37 markets. The
+sign matches the prediction and the magnitude is indistinguishable from zero. All four gates
+pass: the placebo distribution is centred (mean −4.4 × 10⁻⁶, 3% of one standard error), the
+2021/2023 source boundary produces no level shift and dropping the post-2022 tail changes
+nothing, depth is normalised at 50, and no leakage path exists into HHI.
 
-Report `result.coefficient`, `result.standard_error`, `result.bootstrap_p_value` and
-`result.bootstrap_interval` — **not** `p_value` or `confidence_interval`, which are the
-cluster-t versions the preregistration explicitly does not use. Check `placebo.mean_placebo_
-coefficient` is near zero before believing anything: a placebo distribution off-centre means
-the specification itself produces the effect.
+The one caveat a write-up must carry: 95% of the estimation sample is pre-2022, so this is
+substantively a 2017-2021 study whose unemployment variation is dominated by COVID.
 
-The stopping rule means this runs once. If it runs again, every run gets reported in order
-with what changed between them.
+Raw numbers are in `data/public/primary_result.json`.
 
 ### Why the inference is what it is
 
@@ -306,8 +303,10 @@ smaller.
    linear-frequency grid gives pitch class A three times C#'s share of bins. Tempo is usable
    at 81.1% out-of-sample regardless; mode is dropped.
 3. **No per-market feature-coverage audit exists.** `docs/data-availability.md` is
-   Billboard-by-decade. Given geography carries the identification, this gap is worth closing
-   before results are written up.
+   Billboard-by-decade. The primary result's coverage gate covers HHI specifically —
+   `docs/results.md` records the 2021/2023 boundary test and the sample's 95%-pre-2022
+   composition — but there is still no audit across all components and markets, which the
+   secondary grid would need before it is run.
 4. **MusicBrainz identity crawl** is at ~19% of the Billboard spine, covering 42.6% of chart
    rows (most-charted-first). Resumable; unaffected by the comma fix, since Billboard credits
    are 1.5% comma-separated.
@@ -315,6 +314,9 @@ smaller.
 ### Documents, and which is authoritative for what
 
 - `docs/methodology.md` — the preregistration. Authoritative for the specification.
+- `docs/results.md` — the primary result, its gates, and the run log. Authoritative for
+  what was found. The stopping rule lives here in practice: it carries the run log any
+  further execution has to join.
 - `docs/calibration.md` — what the audio extractor can and cannot measure, with the corpus
   and a script that reproduces every published figure.
 - `docs/components.md` — why catalog share is two series and HHI is geographically narrow
