@@ -135,5 +135,11 @@ makes it so.
 - **One outcome, one covariate.** Tempo and catalog share as outcomes, and consumer confidence
   and daily FX as covariates, are the preregistered secondary grid and have not been run.
   Nothing here licenses a claim about them.
-- **The audio components remain lower bounds** — two known defects, in `docs/calibration.md`.
-  They do not touch this result, which uses no audio.
+- **The audio defects have since been fixed** — the pitch-class weighting and the missing
+  resampling, both in `docs/calibration.md`. `docs/methodology.md` says that if they are
+  fixed, the preregistered specification is re-run once and both results reported. **That
+  clause is not triggered here.** It exists so that a better audio component cannot be used
+  to re-roll the headline, and the headline uses no audio: the primary outcome is chart
+  concentration, computed from stream counts alone. The estimation sample and the estimate
+  are byte-for-byte unaffected. What the fix changes is components 1 and 3, which are
+  secondary and unrun.

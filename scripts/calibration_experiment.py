@@ -150,6 +150,7 @@ def main() -> None:
     print(f"  {'':<26}{'major rec':>11}{'minor rec':>11}{'balanced':>10}{'MCC':>8}")
     scored = corpus.filter(pl.col("mode_after").is_in(["major", "minor"]))
     before = corpus.filter(pl.col("mode_before").is_in(["major", "minor"]))
+    constant_q = corpus.filter(pl.col("mode_constant_q").is_in(["major", "minor"]))
     rows = (
         ("before the chroma fix", before, "mode_before"),
         ("after, original", scored.filter(pl.col("cohort") == "original"), "mode_after"),
@@ -159,6 +160,19 @@ def main() -> None:
             "mode_after",
         ),
         ("after, all", scored, "mode_after"),
+        # The bin-imbalance fix. Reported on the same cohorts so the comparison is direct:
+        # removing the artefact did not make mode measurable, which is the finding.
+        (
+            "constant-Q, original",
+            constant_q.filter(pl.col("cohort") == "original"),
+            "mode_constant_q",
+        ),
+        (
+            "constant-Q, newly-resolvable",
+            constant_q.filter(pl.col("cohort") == "newly-resolvable"),
+            "mode_constant_q",
+        ),
+        ("constant-Q, all", constant_q, "mode_constant_q"),
     )
     for label, frame, column in rows:
         if not frame.height:

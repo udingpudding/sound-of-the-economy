@@ -131,16 +131,25 @@ correlate perfectly with RMS — but `loudness` is in dB and should have.
 These fell slightly on the larger corpus (0.536 to 0.491 for the like-for-like pair), which
 is the direction small samples usually move. The 39-track sample put it at 0.678.
 
-## The defect that plausibly caps all three
+## The first defect: nothing resampled — fixed
 
-**Nothing in the pipeline resamples.** `TARGET_SR = 22050` appears only as a default
-argument; `grep -rn resample pipeline/` returns nothing. Deezer previews decode at 44,100 Hz
-and are passed straight through at that rate, while **the synthetic suite almost entirely
-exercises `sr=22050`**: of the 23 tests in `test_audio.py`, 8 call functions that take no
-sample rate at all, 14 pass `sr=22050`, and exactly one — the strict `xfail` pinning the
-chroma bin imbalance described below — deliberately passes `sr=44100` to reproduce the
-production configuration. So apart from that single pinned defect, nothing in the suite runs
-at the rate production uses.
+**Fixed.** `extract` now resamples every input to `TARGET_SR`, and `TARGET_SR` is 44,100 —
+what previews almost always decode to, which leaves the tempo figures above standing rather
+than requiring every one to be re-earned, and keeps the onset envelope at the frame rate its
+accuracy was measured at. The rest of this section is what the defect was and why it mattered.
+
+**Nothing in the pipeline resampled.** `TARGET_SR = 22050` appeared only as a default
+argument; `grep -rn resample pipeline/` returned nothing. Deezer previews decode at 44,100 Hz
+and were passed straight through at that rate, while **the synthetic suite almost entirely
+exercised `sr=22050`** — at the time this was written, of 23 tests in `test_audio.py` only
+one, the strict `xfail` pinning the chroma bin imbalance below, passed `sr=44100` to
+reproduce the production configuration. So apart from that single pinned defect, nothing in
+the suite ran at the rate production used.
+
+Those unit tests still pass `sr=22050`, and that is now harmless rather than misleading:
+every function takes its rate as an argument and is correct at any of them, and the rate
+production actually analyses at is fixed by `extract` rather than inherited from a file
+header. The four-rate invariance test below is what pins that.
 
 The direct consequence is frequency resolution. STFT bin spacing is `sr / FRAME`: 10.77 Hz at
 22050, **21.53 Hz at 44100**. Bins per semitone, in production:
@@ -158,12 +167,28 @@ A second consequence: `PEAK_WINDOW = 2` is a halfwidth in frames, and the hop ra
 with the sample rate, so the tempo smoothing verified on synthetic tracks integrates half as
 much real time in production as in the tests.
 
-This is recorded but **not fixed** — it changes the meaning of every constant and every test
-in the module at once, and doing that while other unmeasured changes were in flight is how
-the next mystery gets made. It needs its own task, with this corpus re-measured before and
-after. Until then, treat all three components' numbers as **lower bounds**, not ceilings.
+It was worse than a resolution mismatch, and the measurement that showed it is simple: the
+same synthetic C major triad, generated at four rates and passed through `estimate_key`.
 
-## The second defect — and it, not the sample rate, is what explains mode
+| sample rate | key called | confidence |
+|---:|---|---:|
+| 22,050 | C major | 0.822 |
+| 32,000 | C major | 0.784 |
+| 44,100 | C major | 0.749 |
+| **48,000** | **E minor** | 0.726 |
+
+A preview's sample rate is a fact about whoever encoded it. Left uncorrected it was also a
+fact about the key we reported, and because Deezer serves mostly 44,100 Hz the failure would
+have surfaced as a handful of tracks with inexplicably wrong keys rather than as anything
+visibly broken. `test_the_same_music_gets_the_same_key_whatever_rate_it_arrives_at` pins all
+four rates.
+
+The trade is recorded rather than hidden: a lower rate gives finer *relative* frequency
+resolution, so chroma is genuinely sharper at 22,050 (0.822 against 0.749 on that triad).
+Standardising at 44,100 buys tempo resolution at chroma's expense. Buying it back means a
+longer frame for chroma alone, which is a separate change and needs its own measurement.
+
+## The second defect: pitch classes weighted by bin count — fixed, and it did not explain mode
 
 The chroma's frequency bins are linearly spaced in Hz, while pitch classes widen
 geometrically. Over the 100-2000 Hz band at 44,100 Hz there are 88 bins, and they divide
@@ -185,17 +210,40 @@ load-bearing. Every frame now casts an equal vote, so silence-floor, fade-in and
 percussion-only frames each cast a full A-minor one. A clip of six seconds of unambiguous C
 major followed by twenty-four seconds of an inaudible -80 dBFS floor comes back A minor.
 
-**This, not the sample rate, is the likelier explanation of the constant-"minor" result
-above**, and it is why the recommendation for component 3 must not be settled by the
-resampling fix alone. Re-measured at 22,050 Hz the same white noise still reads A minor
-(confidence 0.375, using the same recipe as the pinned test — `default_rng(0)`, ten seconds
-of `normal(0, 0.1)` — at the halved rate): halving the bin width halves the pull and changes
-nothing else. A
-re-measurement that changed only the sample rate would come back with the same minor bias and
-no explanation for it.
+**An earlier version of this document said this, not the sample rate, was the likely
+explanation of the constant-"minor" result. That was a hypothesis, it has now been tested,
+and it is wrong.**
 
-`pipeline/tests/test_audio.py` carries a strict `xfail` pinning this, so it will fail loudly
-the moment someone fixes it and this section needs revisiting.
+### The fix, and what it bought
+
+The fold was replaced with a bank of per-semitone triangular filters, each normalised to unit
+weight, over a band defined in semitones instead of Hz — 48 semitones from A2 to G#6, exactly
+four octaves, so every pitch class collects exactly four semitones. Flat input gives flat
+chroma by construction. White noise no longer reads A minor at any confidence, and the strict
+`xfail` that pinned the defect now passes and has been removed.
+
+Then the corpus was re-crawled and mode re-scored. All three chroma versions, same tracks,
+same splits:
+
+| chroma | major recall | minor recall | balanced | MCC |
+|---|---:|---:|---:|---:|
+| before task 2 (n=196) | 90.2% | 6.4% | 48.3% | −0.062 |
+| after task 2 (n=344) | 31.4% | 76.6% | 54.0% | +0.089 |
+| **constant-Q (n=344)** | **33.1%** | **63.4%** | **48.3%** | **−0.036** |
+
+On the out-of-sample cohort, which is the number that counts: +0.060 before the fix, **−0.010
+after**. Against a constant-"major" baseline of 49.1%, balanced accuracy of 49.5% is chance.
+
+So the fix did exactly what it claimed mechanically — the lopsided minor bias eased from
+74.1/31.3 to 61.7/37.3, consistent with removing an artefact that favoured A minor — and
+bought no predictive power whatsoever. The bin imbalance was a real defect, it was worth
+removing, and **it was not what was capping mode.**
+
+**Component 3 stays dropped**, now on stronger evidence than before: three chroma
+implementations, one of them provably free of the artefact the other two were blamed on, all
+indistinguishable from a constant. Whatever mode detection needs, it is not this. Reproduce
+with `scripts/calibration_experiment.py`; the corpus carries all three sets of calls, so no
+re-crawl is required.
 
 **Two fixes were tried and both failed.** Recorded so the next attempt does not spend itself
 rediscovering them:
@@ -211,9 +259,8 @@ rediscovering them:
   random positive residuals that remain still accumulate in proportion to bin count.
 
 What both have in common is that they patch the fold while keeping a linear-frequency grid.
-Equal bins per pitch class requires log-frequency spacing — a constant-Q transform, or a bank
-of per-semitone filters summed from the FFT. That is a real change and needs measuring
-against the corpus rather than against the synthetic suite alone.
+Equal bins per pitch class requires log-frequency spacing, which is what the semitone filter
+bank above finally did — successfully as a fix to the artefact, and to no benefit for mode.
 
 ## Limits of this corpus
 
