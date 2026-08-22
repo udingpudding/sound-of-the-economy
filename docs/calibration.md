@@ -10,7 +10,8 @@ and mode. This compares our extraction against them.
 
 **Result: components 1 (tempo), 2 (energy) and 3 (minor-mode share) do not meet the accuracy
 an index needs.** Reported here before any of them enters one. Sections below give the
-numbers, what was tried, and the one structural defect that plausibly caps all three.
+numbers, what was tried, and two structural defects that plausibly cap all three — neither of
+which was fixed here, so every figure below is a lower bound rather than a ceiling.
 
 ## The corpus and the protocol
 
@@ -39,11 +40,18 @@ Four octave-selection rules were compared. Held-out (n=107):
 | **family x prior (shipped)** | **72.9%** | 11.2% | 0.129 | 0.229 | 86.0% |
 | smoothed autocorrelation x prior | 67.3% | 6.5% | 0.077 | 0.209 | 76.6% |
 
-The shipped rule combines two mechanisms that fail separately. Peak-mass smoothing fixes a
+The shipped rule combines three mechanisms that fail separately. Peak-mass smoothing fixes a
 point-sampling fragility — the true period rarely lands on a whole number of hops, so its
-energy splits across neighbouring lags — and raises octave-folded accuracy from ~79% to ~86%.
-The log-normal prior (centre 120 BPM, width 0.9) resolves which multiple of that periodicity
-to report; without it, octave errors run at 42%.
+energy splits across neighbouring lags. The harmonic-family score rewards a candidate whose
+own multiples also carry energy. The log-normal prior (centre 120 BPM, width 0.9) resolves
+which multiple of that periodicity to report; without it, octave errors run at 42%.
+
+Read the table carefully on which mechanism buys what, because the intuitive attribution is
+wrong. Smoothing *alone* does not improve the periodicity estimate: rows 2 -> 4 are the only
+controlled contrast for it, and folded accuracy falls 79.4% -> 76.6%. The +9.4pp step to
+86.0% comes from the harmonic-family score (row 4 -> row 3). Smoothing earns its place by
+making the family score's multiples land on real peaks rather than on phase accidents, not
+by improving anything on its own.
 
 **The honest reading.** Folded accuracy near 86% says the extractor finds the right
 periodicity most of the time. Within-5% at 72.9% says it reports the wrong multiple of it
@@ -102,8 +110,10 @@ The 39-track sample put this at 0.678. It was 39 tracks.
 
 **Nothing in the pipeline resamples.** `TARGET_SR = 22050` appears only as a default
 argument; `grep -rn resample pipeline/` returns nothing. Deezer previews decode at 44,100 Hz
-and are passed straight through at that rate, while **every test in `test_audio.py` passes
-`sr=22050` explicitly**. The synthetic suite validates a configuration production never runs.
+and are passed straight through at that rate, while **every call in `test_audio.py` to a
+function that takes a sample rate passes `sr=22050`** (the other 8 of its 22 tests exercise
+functions with no rate argument). Nothing in the suite exercises 44,100 Hz, so it validates a
+configuration production never runs.
 
 The direct consequence is frequency resolution. STFT bin spacing is `sr / FRAME`: 10.77 Hz at
 22050, **21.53 Hz at 44100**. Bins per semitone, in production:
@@ -126,6 +136,38 @@ in the module at once, and doing that while other unmeasured changes were in fli
 the next mystery gets made. It needs its own task, with this corpus re-measured before and
 after. Until then, treat all three components' numbers as **lower bounds**, not ceilings.
 
+## The second defect — and it, not the sample rate, is what explains mode
+
+The chroma's frequency bins are linearly spaced in Hz, while pitch classes widen
+geometrically. Over the 100-2000 Hz band at 44,100 Hz there are 88 bins, and they divide
+across the twelve pitch classes very unevenly:
+
+| C | C# | D | D# | E | F | F# | G | G# | A | A# | B |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 7 | 4 | 8 | 4 | 7 | 7 | 7 | 8 | 8 | **12** | 9 | 7 |
+
+Nothing corrects for this, and `estimate_key`'s Pearson correlation is invariant to scale and
+offset but not to a per-pitch-class multiplier. So input with no pitch content at all inherits
+the bin-count distribution and correlates against it:
+
+- white noise reads **A minor, confidence 0.59**
+- pure DC reads **A minor, confidence 0.74** — higher confidence than a real C major triad
+
+The per-frame L1 normalisation described above is what turned this from harmless into
+load-bearing. Every frame now casts an equal vote, so silence-floor, fade-in and
+percussion-only frames each cast a full A-minor one. A clip of six seconds of unambiguous C
+major followed by twenty-four seconds of an inaudible -80 dBFS floor comes back A minor.
+
+**This, not the sample rate, is the likelier explanation of the constant-"minor" result
+above**, and it is why the recommendation for component 3 must not be settled by the
+resampling fix alone. Re-measured at 22,050 Hz the same white noise still reads A minor
+(confidence 0.39): halving the bin width halves the pull and changes nothing else. A
+re-measurement that changed only the sample rate would come back with the same minor bias and
+no explanation for it.
+
+`pipeline/tests/test_audio.py` carries a strict `xfail` pinning this, so it will fail loudly
+the moment someone fixes it and this section needs revisiting.
+
 ## Limits of this corpus
 
 - **196 of 400 sampled tracks resolved.** The failures are not random: the matcher does not
@@ -147,7 +189,7 @@ after. Until then, treat all three components' numbers as **lower bounds**, not 
 |---|---|---|
 | 1 — tempo | 72.9% within 5% held-out; 11% octave errors | not fit as an absolute BPM series; an octave-robust formulation may be salvageable given ~86% folded accuracy |
 | 2 — energy | r = 0.54 loudness-to-loudness | weakest of the three; do not use without re-measuring after the sample-rate fix |
-| 3 — minor-mode share | Matthews +0.11, unstable across splits | drop — **unless** the sample-rate fix materially changes it, which must be measured before the decision is made final |
+| 3 — minor-mode share | Matthews +0.11, unstable across splits | drop — **unless** correcting the chroma's per-pitch-class bin imbalance changes it. Fix that and the sample rate together, then measure once. The bin imbalance is the likelier cause of the two |
 
 Components 5 (catalog share) and 6 (chart concentration) need neither audio nor lyrics and
 are unaffected by any of this.
@@ -158,8 +200,23 @@ are unaffected by any of this.
 uv run pipeline calibrate
 ```
 
-Reads `data/normalized/audio_features.parquet` joined to `track_features.parquet`. Note that
-the parquet holds **frozen output of whatever extractor version last crawled** — audio is
+That command scores the production extraction, which is a **different and much smaller**
+sample than this document reports — it joins to 39 Spotify rows, and those are the stale
+39-track figures this document repudiates. To reproduce the tables above:
+
+```
+uv run python scripts/calibration_experiment.py
+```
+
+which recomputes every published figure from `data/public/calibration_corpus.parquet` (196
+tracks, ground truth plus our readings plus the split assignment) and
+`data/public/calibration_envelopes.npz` (onset-strength vectors, a derived feature, not audio
+and not invertible to audio). Both are committed so this null result can be checked by
+someone else rather than taken on trust.
+
+`pipeline calibrate` reads `data/normalized/audio_features.parquet` joined to
+`track_features.parquet`. Note that the parquet holds **frozen output of whatever extractor
+version last crawled** — audio is
 never persisted, so editing `audio.py` does not change these numbers until a fresh crawl
 runs. The command warns loudly when the extractor is newer than the data.
 

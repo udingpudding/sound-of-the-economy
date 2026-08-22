@@ -3,9 +3,11 @@
 The calibration set is a join of two files on ``spotify_track_id``: our extraction, filtered
 to ``status == "ok"``, against Spotify's own figures, non-null only for tracks in the
 2023-2025 window. These tests exercise the statistics on small synthetic frames with known
-answers, and separately that the join and filters are applied correctly — real numbers on
-the live ~39-track overlap are reported in ``docs/calibration.md``, not asserted here, since
-background crawls keep appending rows and a unit test must not be a moving target.
+answers, and separately that the join and filters are applied correctly. Nothing here
+asserts against the live join: background crawls keep appending rows and a unit test must not
+be a moving target. Note that the figures in ``docs/calibration.md`` do NOT come from this
+join — they come from a purpose-built 196-track corpus, committed at
+``data/public/calibration_corpus.parquet``.
 """
 
 from __future__ import annotations

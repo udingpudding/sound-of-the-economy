@@ -10,12 +10,14 @@ The calibration set is a join of two files on ``spotify_track_id``:
 
 This module only measures; it does not fix anything. ``pipeline/features/audio.py`` is what
 the numbers reported here are numbers *about*. Kept separate from the crawl (``crawl_audio.
-py``) and from the CLI so both the crawl and a future ``pipeline calibrate`` command can call
+py``) and from the CLI so both the crawl and the ``pipeline calibrate`` command can call
 one function and get back a value rather than parsed stdout.
 
-The 39-track figure quoted in ``docs/calibration.md`` and the task briefs is whatever this
-join currently returns — background jobs keep appending to both parquet files, so re-running
-this later may see a few more rows. That is expected and is not re-tuned to a target.
+This join is small — it is bounded by how many tracks OUR crawl has extracted, not by how
+much ground truth exists (23,578 panel tracks carry a Spotify tempo). ``docs/calibration.md``
+no longer reports its numbers as results for that reason: it uses a purpose-built 196-track
+corpus instead, committed at ``data/public/calibration_corpus.parquet``. What this module
+scores is the production extraction, which is a different and smaller thing.
 """
 
 from __future__ import annotations

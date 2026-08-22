@@ -308,3 +308,23 @@ def test_recovers_tempo_across_the_common_range(bpm: float) -> None:
     songs are slow, which is the thing under test."""
     got = audio.estimate_tempo(click_track(bpm), sr=22050)
     assert got == pytest.approx(bpm, rel=0.06)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="known defect: chroma bins are linear in Hz while pitch classes widen "
+    "geometrically, so A collects 12 of 88 band bins against C#'s 4. Input with no pitch "
+    "content inherits that distribution and correlates against it. Documented in "
+    "docs/calibration.md; strict so this fails loudly once corrected.",
+)
+def test_input_with_no_pitch_content_is_not_given_a_confident_key():
+    """White noise has no key. The detector should not claim one with confidence.
+
+    This is the mechanism behind the constant-'minor' result in docs/calibration.md: every
+    frame casts an equal vote after L1 normalisation, so silence-floor and percussion-only
+    frames each cast a full A-minor one.
+    """
+    rng = np.random.default_rng(0)
+    noise = rng.normal(0, 0.1, 44100 * 10).astype(np.float32)
+    _, _, confidence = audio.estimate_key(audio.chroma(noise, sr=44100))
+    assert confidence < 0.3

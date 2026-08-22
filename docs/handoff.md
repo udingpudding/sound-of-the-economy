@@ -115,6 +115,9 @@ components 1-3 unfit to use: tempo correlates 0.20 raw (0.88 octave-folded), and
 62% where a constant "major" scores 72%. The 156,000-track extraction crawl is therefore
 **not** started — it is built, tested and resumable, and waits on the extractor.
 
+**[SUPERSEDED — see the final section of this file. The figures below come from the
+39-track sample and were all optimistic; the initiative has since completed.]**
+
 Three fix tasks are being executed subagent-driven against
 `docs/superpowers/plans/2026-08-21-audio-extractor-fixes.md`. Live state, resume steps and
 model allocation are in `.superpowers/sdd/2026-08-21-audio-extractor-fixes/progress.md` —

@@ -119,7 +119,8 @@ def test_cmd_calibrate_warns_loudly_when_extractor_postdates_the_data(
     assert "STALE" in out
     # The warning must be the first thing printed, not a footnote after the numbers.
     assert out.index("STALE") < out.index("tempo")
-    assert "pipeline audio" in out  # tells the user how to fix it
+    assert "will NOT fix" in out  # names `pipeline audio` only to warn against it
+    assert "--audio-features" in out  # and points at what actually works
 
 
 def test_cmd_calibrate_is_quiet_about_staleness_when_data_is_current(

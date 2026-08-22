@@ -23,8 +23,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-#: Analysis sample rate. Previews are 30s; downmixing and resampling to this keeps the
-#: transform cheap while leaving everything a tempo or chroma estimate needs.
+#: Nominal analysis sample rate — but NOTHING RESAMPLES TO IT. This is only ever a default
+#: argument: production decodes Deezer previews and passes their native 44,100 Hz straight
+#: through, so every frequency-resolution figure implied by ``FRAME`` here is half what the
+#: code actually sees, and the test suite (which passes 22050) exercises a configuration
+#: production never runs. Recorded in docs/calibration.md and deferred to its own task.
 TARGET_SR = 22050
 
 FRAME = 2048
@@ -275,22 +278,24 @@ def chroma(y: np.ndarray, sr: int = TARGET_SR) -> np.ndarray:
       combined, so the whole-clip aggregate reflected which section was loudest more than
       which pitch classes were present. Normalising per frame gives every frame one vote
       regardless of its volume.
-    - Magnitude is log-compressed (``log1p``) before normalising. A tonic's own upper
-      harmonics are real energy at other pitch classes — most relevantly its fifth harmonic,
-      which lands on the major third — and linear magnitude lets a loud, harmonically rich
-      frame's overtones outweigh a quiet frame's fundamental. Log compression narrows that
-      gap; it does not close it, since nothing here distinguishes a fundamental from a
-      harmonic of a different note. This is the most likely mechanism behind the reported
-      bias: summed linearly over an entire clip, a tonic's naturally-occurring fifth harmonic
-      systematically nudges the major third's pitch class upward regardless of the song's
-      real mode.
+    - Magnitude is log-compressed (``log1p``) before normalising. This was intended to
+      narrow the gap between a fundamental and a tonic's own upper harmonics — most
+      relevantly its fifth harmonic, which lands on the major third. **Measured afterwards,
+      it does essentially nothing here.** Previews decode to float32 in [-1, 1] and scipy's
+      STFT divides by the window sum, so in-band magnitudes reach about 0.15 at the loudest
+      and 1e-6 at the median, where ``log1p(x)`` is within a few percent of ``x``. Removing
+      it shifts the normalised chroma by at most 0.003 and changed no key call under test.
+      Left in because it costs nothing and would matter if the scaling changed, but it
+      should not be credited with any of this function's behaviour.
 
-    These three changes are expected — not measured — to reduce the major bias task-2-brief
-    documented (50.0% agreement with Spotify's mode against a 52.0% constant-"major"
-    baseline). They are a structural change to what the chroma vector counts, following the
-    brief's own diagnosis, not a fit to that number: this component cannot be tuned against
-    the corpus (no network access, no cached chroma; see ``estimate_key``), so whether real
-    agreement actually improves is something only a fresh corpus crawl can say.
+    These changes were made to reduce the major bias task-2-brief documented (50.0%
+    agreement against a 52.0% constant-"major" baseline). **The corpus has since been
+    re-crawled and the answer is in: they did not fix mode, they inverted its bias.** Minor
+    recall rose from 6/94 to 74/94 while major recall fell from 90.2% to 31.4%, leaving a
+    Matthews correlation of +0.11 that is unstable across splits. ``docs/calibration.md``
+    identifies the likelier culprit, which this change leaves untouched: the band's bins are
+    linear in Hz while pitch classes widen geometrically, so pitch class A collects 12 of the
+    88 band bins and C# collects 4, and input with no pitch content inherits that shape.
     """
     freqs, magnitude = _magnitude_spectrogram(y, sr)
 
@@ -325,9 +330,11 @@ def estimate_key(chroma_vector: np.ndarray) -> tuple[int | None, str | None, flo
     normalised per frame and log-compressed, rather than a raw whole-clip magnitude sum). No
     structural problem was found in this function itself — the bias task-2-brief measured is
     diagnosed there as coming from what ``chroma`` fed it, not from this correlation. Whether
-    that diagnosis is right, and whether the new ``chroma`` fixes it, can only be told by a
-    fresh corpus crawl (no chroma is cached, and this module cannot reach the network) — not
-    by anything this function or its tests can show on their own.
+    that diagnosis is right was settled by re-crawling the corpus: the new ``chroma`` did
+    not fix mode, it inverted the bias. This function is still not the cause, but one of its
+    properties matters for what is — a Pearson correlation is invariant to scale and offset,
+    and NOT to a per-pitch-class multiplier, which is exactly what ``chroma``'s uneven bin
+    counts hand it. See ``docs/calibration.md``.
     """
     vector = np.asarray(chroma_vector, dtype=np.float64)
     if vector.sum() <= 0 or np.allclose(vector, vector[0]):
