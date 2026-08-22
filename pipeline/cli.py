@@ -469,11 +469,28 @@ def cmd_release_dates(args: argparse.Namespace) -> int:
         .agg(
             pl.col("artist").first(),
             pl.col("title").first(),
+            pl.col("spotify_track_id").drop_nulls().first(),
             pl.len().alias("chart_weight"),
         )
         .collect()
     )
     print(f"{tracks.height:,} distinct tracks in the panel")
+
+    # Tracks the archive already dates need no request. They are concentrated in 2023-2025,
+    # which is also where chart weight is highest, so skipping them is not a marginal saving:
+    # without it the crawl would spend its first hours re-dating the only window that never
+    # needed it.
+    features_path = paths.NORMALIZED / "track_features.parquet"
+    if features_path.exists():
+        published = (
+            pl.scan_parquet(features_path)
+            .filter(pl.col("release_date").is_not_null() & pl.col("spotify_track_id").is_not_null())
+            .select("spotify_track_id")
+            .collect()
+        )
+        before = tracks.height
+        tracks = tracks.filter(~pl.col("spotify_track_id").is_in(published["spotify_track_id"]))
+        print(f"{before - tracks.height:,} already dated by the archive, {tracks.height:,} to date")
 
     out = paths.NORMALIZED / "release_dates.parquet"
     store = cache.JsonCache(paths.RESOLVE_CACHE)
@@ -506,6 +523,24 @@ def cmd_components(_: argparse.Namespace) -> int:
         .filter(pl.col("spotify_track_id").is_not_null())
     )
     joined = chart.join(features, on="spotify_track_id", how="left")
+
+    # The crawled dates, where they exist. Keyed on track_key rather than spotify_track_id
+    # because the crawl resolves by name: the same recording carries different Spotify ids
+    # across markets and re-releases, and track_key is what unifies them.
+    crawled_path = paths.NORMALIZED / "release_dates.parquet"
+    if crawled_path.exists():
+        crawled = (
+            pl.scan_parquet(crawled_path)
+            .filter(pl.col("release_date").is_not_null())
+            .select("track_key", pl.col("release_date").alias("crawled_release_date"))
+            .unique(subset="track_key")
+        )
+        joined = joined.join(crawled, on="track_key", how="left")
+        dated = crawled.select(pl.len()).collect().item()
+        print(f"{dated:,} tracks carry a crawled release date")
+    else:
+        print("no release_dates.parquet - catalog share before 2023 rests on the chart")
+        print("fallback, which calls 96.9% of catalog rows new. See docs/components.md.")
 
     # Release estimates before components: catalog share needs a date for every track,
     # and published dates only exist for the 2023-2025 window.
