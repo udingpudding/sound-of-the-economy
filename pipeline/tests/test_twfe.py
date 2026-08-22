@@ -235,3 +235,40 @@ def test_fixed_effects_that_cannot_absorb_raise_rather_than_returning_silently()
     frame = pl.DataFrame(rows)
     with pytest.raises(ValueError, match="did not absorb"):
         twfe.estimate(frame, outcome="y", covariate="x", _max_passes=3)
+
+
+def test_benjamini_hochberg_leaves_a_single_p_value_alone() -> None:
+    assert twfe.benjamini_hochberg([0.03]) == pytest.approx([0.03])
+
+
+def test_the_smallest_p_value_is_scaled_by_the_number_of_tests() -> None:
+    """The point of the correction: running three tests makes a 0.02 less impressive."""
+    got = twfe.benjamini_hochberg([0.02, 0.50, 0.90])
+    assert got[0] == pytest.approx(0.06)
+
+
+def test_adjusted_p_values_never_decrease_with_the_raw_ones() -> None:
+    """Step-up enforces monotonicity: a larger raw p can never adjust to a smaller one, which
+    the naive per-rank formula does not guarantee on its own."""
+    raw = [0.01, 0.04, 0.045, 0.9]
+    got = twfe.benjamini_hochberg(raw)
+    assert got == sorted(got)
+
+
+def test_a_grid_of_nulls_stays_null_after_correction() -> None:
+    got = twfe.benjamini_hochberg([0.68, 0.41, 0.77])
+    assert min(got) > 0.05
+
+
+def test_adjustment_never_exceeds_one() -> None:
+    """p * n / rank can exceed 1 for a large p in a large grid; a p-value cannot."""
+    assert max(twfe.benjamini_hochberg([0.9, 0.95, 0.99])) <= 1.0
+
+
+def test_order_of_the_input_does_not_change_any_cell_s_answer() -> None:
+    """Adjusted values are attached to cells, so a reordering that permuted them would
+    silently mislabel which analysis was significant."""
+    raw = [0.02, 0.50, 0.90]
+    straight = twfe.benjamini_hochberg(raw)
+    reversed_ = twfe.benjamini_hochberg(list(reversed(raw)))
+    assert straight == pytest.approx(list(reversed(reversed_)))

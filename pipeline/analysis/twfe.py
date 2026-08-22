@@ -349,3 +349,30 @@ def permutation_test(
         p_value=float(p_value),
         draws=int(array.size),
     )
+
+
+def benjamini_hochberg(p_values: list[float]) -> list[float]:
+    """Step-up adjusted p-values for a grid of tests, in the input's own order.
+
+    ``docs/methodology.md`` requires the secondary grid to be corrected across the whole grid.
+    Adjusted p-values are returned rather than a reject/keep flag so the correction stays
+    visible: on a small grid it is a small adjustment, and hiding it behind a boolean would
+    make it look more decisive than it is.
+
+    Two details the naive per-rank formula gets wrong. The running minimum enforces
+    monotonicity — without it a larger raw p-value can adjust to a smaller one. And the cap at
+    one matters because ``p * n / rank`` exceeds one routinely for large p-values in a grid of
+    any size, and a p-value cannot.
+
+    Order is preserved because each adjusted value is attached to the analysis it came from;
+    returning them sorted would silently mislabel which cell was significant.
+    """
+    order = np.argsort(p_values)
+    n = len(p_values)
+    adjusted = [0.0] * n
+    running = 1.0
+    for rank in range(n - 1, -1, -1):
+        index = int(order[rank])
+        running = min(running, p_values[index] * n / (rank + 1))
+        adjusted[index] = min(running, 1.0)
+    return adjusted

@@ -132,9 +132,11 @@ makes it so.
   specification untouched: its sample is still 9,200 market-weeks across the same 37 markets,
   with the same values (HHI sums to 224.902298923, unemployment to 63503.391248 — recorded so
   a later reader can confirm the sample was not quietly altered under a published number).
-- **One outcome, one covariate.** Tempo and catalog share as outcomes, and consumer confidence
-  and daily FX as covariates, are the preregistered secondary grid and have not been run.
-  Nothing here licenses a claim about them.
+- **One outcome, one covariate.** The preregistered secondary grid has since been run, in
+  `docs/secondary.md`: chart concentration on FX, and catalog share on both covariates. All
+  three are null and none survives Benjamini-Hochberg — consistent with this result rather
+  than a second look at it. Tempo as an outcome and consumer confidence as a covariate are
+  still unrun, for the reasons that document gives.
 - **The audio defects have since been fixed** — the pitch-class weighting and the missing
   resampling, both in `docs/calibration.md`. `docs/methodology.md` says that if they are
   fixed, the preregistered specification is re-run once and both results reported. **That
