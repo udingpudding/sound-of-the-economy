@@ -161,6 +161,11 @@ uv run pipeline calibrate
 Reads `data/normalized/audio_features.parquet` joined to `track_features.parquet`. Note that
 the parquet holds **frozen output of whatever extractor version last crawled** — audio is
 never persisted, so editing `audio.py` does not change these numbers until a fresh crawl
-runs. The command warns when the extractor is newer than the data. That exact confusion cost
+runs. The command warns loudly when the extractor is newer than the data.
+
+Note that `pipeline audio` does **not** refresh those rows — the crawl is resumable and
+skips every track already present, so it extends the crawl to new tracks instead. Re-extract
+by moving the parquet aside, re-crawling with a `--limit`, and scoring the result with
+`pipeline calibrate --audio-features <new file>`. That exact confusion cost
 this project a full cycle: a tempo change was "verified" by re-running the calibration, which
 returned byte-identical numbers because it was re-reading the same stale file.

@@ -619,7 +619,12 @@ def _freshness_banner(freshness: Freshness) -> str:
             "",
             "  audio is never persisted, so calibrate() can only re-read this frozen",
             "  parquet — it CANNOT tell you whether a change to audio.py helped or hurt.",
-            "  run `pipeline audio` to re-extract before trusting any change below.",
+            "",
+            "  `pipeline audio` will NOT fix this. That crawl is resumable and skips every",
+            "  track already present, so it would extend the crawl to new tracks and leave",
+            "  these rows exactly as stale as they are. To re-extract, move the parquet",
+            "  aside first and re-crawl with a --limit, scoring the new file with",
+            "  --audio-features rather than overwriting the old one.",
             bar,
         ]
     )
