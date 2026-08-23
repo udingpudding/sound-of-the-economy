@@ -1,0 +1,24 @@
+{
+  "n_observations": 9200,
+  "n_clusters": 37,
+  "components": 1,
+  "coefficient": 6.52271560457851e-05,
+  "standard_error": 0.0001386781290997516,
+  "t_statistic": 0.47034926465489746,
+  "cluster_t_p_value": 0.6409427120351581,
+  "cluster_t_interval": [
+    -0.0002160251256486135,
+    0.00034647943774018374
+  ],
+  "bootstrap_p_value": 0.6813,
+  "bootstrap_critical_value": 1.6421394871710646,
+  "bootstrap_interval": [
+    -0.0001625016757559237,
+    0.0002929559878474939
+  ],
+  "bootstrap_replications": 9999,
+  "placebo_observed": 6.52271560457851e-05,
+  "placebo_mean": -4.41313655772041e-06,
+  "placebo_p_value": 0.6323676323676324,
+  "placebo_draws": 1000
+}

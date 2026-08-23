@@ -6,7 +6,11 @@ data/raw/*
 data/normalized/*
 !data/normalized/.gitkeep
 
-# data/public/ IS committed — it is what the site reads.
+# data/public/ IS committed — it is what the site reads. That means only *published*
+# artefacts belong there: the index, per-market aggregates, coverage tables. The unified
+# chart table is 23M rows and 325 MB, is derived from data/normalized/, and is rebuildable
+# with `pipeline build`, so it lives in normalized/ and is not committed. GitHub's 100 MB
+# limit caught this; the reasoning would hold at any size.
 
 # Audio previews and lyric text are copyrighted and NEVER committed. They pass through
 # memory to produce a feature vector and are discarded. See docs/methodology.md.
@@ -15,9 +19,16 @@ data/cache/lyrics/
 *.mp3
 *.wav
 
-# Resolution caches ARE committed — the MusicBrainz cache costs ~9 hours to rebuild at
-# their 1 req/s rate limit, and it is pure public identifier mapping.
-!data/cache/resolve/
+# Response caches are local working state and are NOT committed. The instinct to commit
+# them is right — the MusicBrainz crawl costs ~9 hours at 1 req/s and losing it is a real
+# setback — but raw payloads are the wrong artefact to preserve. A single search response
+# runs to 400 KB, and the full 32,683-track backfill would put roughly 1.5 GB of JSON into
+# git to protect a mapping that fits in a few megabytes.
+#
+# What IS committed is the distilled result: data/public/resolution.parquet, mapping
+# (artist, title) to MBID and ISRC. That is the expensive fact. The payloads it was derived
+# from stay on whichever machine did the crawling.
+data/cache/
 
 # Python
 .venv/
@@ -47,3 +58,4 @@ web/.astro/
 
 # OS
 .DS_Store
+data/cache/oxcgrt_national.csv

@@ -1,0 +1,60 @@
+[
+ {
+  "date": "1958-08-04",
+  "data": [
+   {
+    "song": "Poor Little Fool",
+    "artist": "Ricky Nelson",
+    "this_week": 1,
+    "last_week": null,
+    "peak_position": 1,
+    "weeks_on_chart": 1
+   },
+   {
+    "song": "Patricia",
+    "artist": "Perez Prado And His Orchestra",
+    "this_week": 2,
+    "last_week": null,
+    "peak_position": 2,
+    "weeks_on_chart": 1
+   },
+   {
+    "song": "Splish Splash",
+    "artist": "Bobby Darin",
+    "this_week": 3,
+    "last_week": null,
+    "peak_position": 3,
+    "weeks_on_chart": 1
+   }
+  ]
+ },
+ {
+  "date": "2020-04-11",
+  "data": [
+   {
+    "song": "Blinding Lights",
+    "artist": "The Weeknd",
+    "this_week": 1,
+    "last_week": 1,
+    "peak_position": 1,
+    "weeks_on_chart": 18
+   },
+   {
+    "song": "The Box",
+    "artist": "Roddy Ricch",
+    "this_week": 2,
+    "last_week": 2,
+    "peak_position": 1,
+    "weeks_on_chart": 17
+   },
+   {
+    "song": "Don't Start Now",
+    "artist": "Dua Lipa",
+    "this_week": 3,
+    "last_week": 3,
+    "peak_position": 2,
+    "weeks_on_chart": 22
+   }
+  ]
+ }
+]
