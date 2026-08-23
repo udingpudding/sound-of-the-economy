@@ -103,15 +103,15 @@ footer{border-top:1px solid var(--rule);padding:34px 0 60px;color:var(--soft);fo
 <header>
   <div class="wrap stack g28">
     <div class="stack g14">
-      <span class="eyebrow">Preregistered study &middot; 2017&ndash;2026 &middot; 37 markets</span>
+      <span class="eyebrow">37 countries &middot; 10 years &middot; we wrote down our guess before looking</span>
       <h1>Sound of the Economy</h1>
-      <p class="deck">Does what a country listens to register economic stress, the way the hemline index claims fashion does? Registered the prediction first, then looked. It does not.</p>
+      <p class="deck">People swear that hemlines get longer before a recession. So &mdash; when money gets tight, does a country&rsquo;s taste in music change too? We checked. Short answer: no.</p>
     </div>
     <div class="meta">
-      <div><span class="k">Primary outcome</span><span class="v">Chart concentration</span></div>
-      <div><span class="k">Covariate</span><span class="v">Unemployment rate</span></div>
-      <div><span class="k">Sample</span><span class="v">9,200 market-weeks</span></div>
-      <div><span class="k">Result</span><span class="v">Null</span></div>
+      <div><span class="k">The question</span><span class="v">Does hard times = same songs?</span></div>
+      <div><span class="k">What we compared</span><span class="v">Charts vs unemployment</span></div>
+      <div><span class="k">How much data</span><span class="v">9,200 country-weeks</span></div>
+      <div><span class="k">Answer</span><span class="v">Nope</span></div>
     </div>
   </div>
 </header>
@@ -120,29 +120,29 @@ footer{border-top:1px solid var(--rule);padding:34px 0 60px;color:var(--soft);fo
 
 <section class="stack g28">
   <div class="col stack g20">
-    <h2>The finding</h2>
-    <p class="lede">The prediction, written down before any test was run: when unemployment rises, listening concentrates &mdash; fewer songs taking a larger share. The estimate carries that predicted sign and is indistinguishable from zero.</p>
+    <h2>The guess</h2>
+    <p class="lede">Here&rsquo;s the theory. When people are stressed and broke, they play it safe. Everyone huddles around the same few hits instead of exploring. So the charts should get <em>narrower</em> &mdash; fewer songs eating a bigger slice of all listening.</p>
+    <p>We wrote that down first, published it, and only then ran the numbers. That order matters: it&rsquo;s the difference between a prediction and a story told afterwards.</p>
   </div>
   <div class="figure hero-figure fig-anim">
     <div class="figure-title">
-      <h3>Concentration on unemployment</h3>
-      <span class="verdict">Interval contains zero</span>
+      <h3>Does bad economy = everyone playing the same songs?</h3>
+      <span class="verdict">Can&rsquo;t tell &mdash; bar crosses zero</span>
     </div>
-    <p class="note">Effect of a one standard-deviation rise in unemployment, as a share of a market&rsquo;s own week-to-week variation in concentration. Bar is the 95&nbsp;% bootstrap interval. Every figure on this page uses this scale and this axis, so they can be read against each other.</p>
+    <p class="note">The dot is our best guess. The bar is everything the data can&rsquo;t rule out. Scale: how big the effect is next to a normal week&rsquo;s wobble in a country&rsquo;s charts.</p>
     <div id="hero"></div>
     <div class="readout">
-      <div><span class="k">&beta;</span><span class="v">+2.4&thinsp;% of an sd</span></div>
-      <div><span class="k">Bootstrap p</span><span class="v">0.681</span></div>
-      <div><span class="k">95&nbsp;% interval</span><span class="v">[&minus;6.0, +10.7]&thinsp;%</span></div>
-      <div><span class="k">Markets</span><span class="v">37</span></div>
-      <div><span class="k">Placebo centred</span><span class="v">yes</span></div>
+      <div><span class="k">Best guess</span><span class="v">tiny, +2.4&thinsp;%</span></div>
+      <div><span class="k">Could really be</span><span class="v">&minus;6&thinsp;% to +11&thinsp;%</span></div>
+      <div><span class="k">Countries</span><span class="v">37</span></div>
+      <div><span class="k">Odds this is noise</span><span class="v">68&thinsp;%</span></div>
     </div>
   </div>
   <div class="col stack g20">
-    <p>A null is only worth reading if it bounds something. It does: a typical national unemployment swing moves chart concentration by at most about <strong>a tenth of that market&rsquo;s own weekly variation</strong> in concentration &mdash; and the data cannot distinguish even that from nothing.</p>
     <div class="callout">
-      <p class="note">The preregistration named this outcome in advance as publishable and defined what would falsify the hypothesis: an interval containing zero, a centred placebo distribution, on a panel meeting the coverage gate. All three hold.</p>
+      <p><strong>Why &ldquo;crosses zero&rdquo; is the whole story.</strong> Zero means &ldquo;no effect at all.&rdquo; If zero sits inside the bar, then &ldquo;nothing is happening&rdquo; is still one of the answers the data allows. You don&rsquo;t get to pick the exciting end of the bar and call it a result.</p>
     </div>
+    <p>We can still say something useful, though. Even the most generous end of that bar is small: a big swing in unemployment nudges the charts by about <strong>a tenth of how much they bounce around in a normal week anyway</strong>. If music really tracked the economy, we&rsquo;d expect to see a lot more than that.</p>
   </div>
 </section>
 
@@ -150,33 +150,33 @@ footer{border-top:1px solid var(--rule);padding:34px 0 60px;color:var(--soft);fo
 
 <section class="stack g28" style="padding-top:60px">
   <div class="col stack g20">
-    <h2>Everything else agrees</h2>
-    <p>Three preregistered secondary analyses, corrected together so the largest cannot be quietly promoted to a headline. Same grammar as above; same shape.</p>
+    <h2>Okay, but maybe we picked the wrong things</h2>
+    <p>Fair. Maybe unemployment isn&rsquo;t what people <em>feel</em> &mdash; in a currency crisis it&rsquo;s the exchange rate that hurts. And maybe the tell isn&rsquo;t &ldquo;same few songs&rdquo; but &ldquo;people retreat to old comfort music.&rdquo; So we tried those too.</p>
   </div>
   <div class="grid2" id="secondary"></div>
-  <p class="note col">Same axis as the figure above, &minus;15&thinsp;% to +15&thinsp;%. Adjusted p-values run 0.776 to 0.965; no cell approaches significance, and no placebo distribution sits off centre.</p>
+  <p class="note col">Same scale as above. All three bars cross zero. Nothing here either.</p>
 </section>
 
 <hr class="rule">
 
 <section class="stack g28" style="padding-top:60px">
   <div class="col stack g20">
-    <h2>What COVID did</h2>
-    <p>The cleanest natural experiment available: countries locked down and listening changed. Concentration <em>fell</em> after lockdown &mdash; listening spread across more songs rather than narrowing onto fewer &mdash; which is the opposite of the direction predicted for economic stress.</p>
-    <p>It is not a result, for a reason worth stating rather than burying.</p>
+    <h2>Surely COVID did <em>something</em>?</h2>
+    <p>This was the big hope. Lockdown is about as dramatic as it gets, and countries locked down at different moments &mdash; so we could line every country up on its own lockdown day and watch what happened to its charts.</p>
+    <p>And something does show up. After lockdown, listening <em>spread out</em> &mdash; people wandered across <em>more</em> songs, not fewer. Which is the exact opposite of the theory.</p>
   </div>
   <div class="figure fig-anim">
     <div class="figure-title">
-      <h3>Weeks around each country&rsquo;s own lockdown</h3>
-      <span class="verdict">Not robust</span>
+      <h3>Each country&rsquo;s charts, lined up on its own lockdown day</h3>
+      <span class="verdict">Too shaky to trust</span>
     </div>
-    <p class="note">Each point is the difference from the normalised pre-onset weeks, with its 95&nbsp;% band. Onset is dated per country, so week&nbsp;0 falls on different calendar dates.</p>
+    <p class="note">Week 0 is lockdown. Below the red line means listening spread out across more songs. Bars are the margin of error.</p>
     <div id="event"></div>
   </div>
   <div class="col stack g20">
-    <p>The pre-trend is clean: the leads average 5&nbsp;% of the post-onset effect, which is what a credible design looks like. But no coefficient reaches significance, and the mean effect <strong>moves by a factor of 5.5</strong> when the lockdown threshold shifts between 40, 50 and 60 on an index whose midpoint is 50. A quantity that changes fivefold with an arbitrary cut is not one this design can measure.</p>
+    <p>So why aren&rsquo;t we shouting about it? Because we had to pick a cutoff for what counts as &ldquo;locked down&rdquo; &mdash; and when we nudged that cutoff a bit either way, <strong>the size of the effect changed more than fivefold</strong>. If your answer swings that hard on a judgement call you made arbitrarily, it&rsquo;s not an answer.</p>
     <div class="callout">
-      <p class="note"><strong>And the staggering is thinner than assumed.</strong> The design leans on countries meeting the shock at different times. About 80&nbsp;% of markets crossed any threshold in the same two calendar weeks of March 2020, twelve of them on a single day.</p>
+      <p><strong>There&rsquo;s a second problem.</strong> The whole trick depends on countries locking down at <em>different</em> times. They mostly didn&rsquo;t. About 80&thinsp;% went within the same fortnight in March 2020 &mdash; twelve of them on the very same day. Not much of a staggered experiment.</p>
     </div>
   </div>
 </section>
@@ -185,36 +185,37 @@ footer{border-top:1px solid var(--rule);padding:34px 0 60px;color:var(--soft);fo
 
 <section class="stack g28" style="padding-top:60px">
   <div class="col stack g20">
-    <h2>Who the answer rests on</h2>
-    <p>Nominally a 37-country panel. Once each country&rsquo;s own average is absorbed, what remains to identify from is unemployment <em>moving</em> &mdash; and that is concentrated in very few places.</p>
+    <h2>Plot twist: it&rsquo;s mostly about Costa Rica</h2>
+    <p>&ldquo;37 countries&rdquo; sounds sturdy. But a country only tells you anything if its unemployment actually <em>moved</em> during these years. Japan&rsquo;s barely budged. Greece&rsquo;s went through the floor and back.</p>
+    <p>So when you look at where the answer really comes from:</p>
   </div>
   <div class="figure fig-anim">
     <div class="figure-title">
-      <h3>Share of identifying variation</h3>
+      <h3>Which countries the answer actually rests on</h3>
       <span class="eyebrow">Top 14 of 37</span>
     </div>
     <div id="geo"></div>
   </div>
-  <p class="col note">Three countries carry 57&nbsp;% of it; the effective number of independent clusters is roughly <strong>7 of 37</strong>. Costa Rica does more of the work than the United States. This is why inference runs on a wild cluster bootstrap rather than a cluster-robust <em>t</em>: on this panel that <em>t</em> rejects a true null 9.2&nbsp;% of the time at a nominal 5&nbsp;%, with an interval 17&nbsp;% too narrow &mdash; precisely the instrument that would have turned this null into a finding.</p>
+  <p class="col note">Three countries account for well over half of it. <strong>Costa Rica alone carries more weight than the United States.</strong> That&rsquo;s not a scandal &mdash; it&rsquo;s just what the data is. But it does mean the honest description is &ldquo;a handful of countries,&rdquo; not &ldquo;the world,&rdquo; and we had to use a more cautious statistical test because of it. The standard one would have handed us a false discovery here roughly twice as often as it should.</p>
 </section>
 
 <hr class="rule">
 
 <section class="stack g28" style="padding-top:60px">
   <div class="col stack g20">
-    <h2>What could actually be measured</h2>
-    <p>Six components were proposed. Each was calibrated against a reference before use, and what failed calibration was dropped rather than averaged into an index where it would have been invisible.</p>
+    <h2>What we could actually measure</h2>
+    <p>We wanted six things from every song. We tested each one against a known-good reference before trusting it &mdash; and threw out the ones that flunked, instead of quietly folding them into an average where nobody would notice.</p>
   </div>
   <div class="scroll">
     <table>
-      <thead><tr><th>Component</th><th>Status</th><th>Evidence</th></tr></thead>
+      <thead><tr><th>What we wanted</th><th>Verdict</th><th>Why</th></tr></thead>
       <tbody>
-        <tr><td>Chart concentration</td><td><span class="status s-use">Primary</span></td><td>Two independent archives agree exactly on 97 overlapping market-days</td></tr>
-        <tr><td>Tempo</td><td><span class="status s-use">Usable</span></td><td>81.1&nbsp;% within 5&nbsp;% of reference out-of-sample; 7.4&nbsp;% octave errors</td></tr>
-        <tr><td>Catalog share</td><td><span class="status s-weak">2023+ only</span></td><td>Earlier release dates come from a fallback that calls 96.9&nbsp;% of catalog rows new</td></tr>
-        <tr><td>Energy / loudness</td><td><span class="status s-weak">Weak</span></td><td><em>r</em> = 0.49 against reference loudness; secondary only</td></tr>
-        <tr><td>Minor-mode share</td><td><span class="status s-drop">Dropped</span></td><td>Three implementations, all indistinguishable from a constant</td></tr>
-        <tr><td>Lyric sentiment</td><td><span class="status s-drop">Not measured</span></td><td>Excluded until calibrated the way the others were</td></tr>
+        <tr><td>Are people crowding onto a few songs?</td><td><span class="status s-use">Solid</span></td><td>Two totally separate data sources gave identical numbers</td></tr>
+        <tr><td>How fast is the music?</td><td><span class="status s-use">Good enough</span></td><td>Got the tempo right 81&thinsp;% of the time on songs it had never seen</td></tr>
+        <tr><td>Old songs vs new songs</td><td><span class="status s-weak">Only recent years</span></td><td>Older release dates were guesswork, and bad guesswork</td></tr>
+        <tr><td>How loud and energetic?</td><td><span class="status s-weak">Meh</span></td><td>Only loosely agreed with the reference</td></tr>
+        <tr><td>Happy songs vs sad songs</td><td><span class="status s-drop">Binned</span></td><td>Three attempts, all no better than flipping a coin</td></tr>
+        <tr><td>What the lyrics say</td><td><span class="status s-drop">Never got there</span></td><td>Wasn&rsquo;t tested properly, so it wasn&rsquo;t used</td></tr>
       </tbody>
     </table>
   </div>
@@ -224,21 +225,21 @@ footer{border-top:1px solid var(--rule);padding:34px 0 60px;color:var(--soft);fo
 
 <section class="stack g28" style="padding-top:60px">
   <div class="col stack g20">
-    <h2>Three things that nearly went wrong</h2>
-    <p class="note">Kept because each would have produced a confident wrong answer rather than an obvious failure.</p>
+    <h2>Three times we nearly fooled ourselves</h2>
+    <p class="note">Keeping these because each one would have produced a confident, wrong, publishable-looking answer &mdash; not an obvious crash.</p>
   </div>
   <div class="col stack g28">
     <div class="stack g8">
-      <span class="eyebrow">The file format was changing the key</span>
-      <p>The same synthetic C&nbsp;major triad came back <em>C major</em> at 44.1&nbsp;kHz and <em>E minor</em> at 48&nbsp;kHz. A property of whoever encoded the audio was becoming a property of the music. Because previews are almost always 44.1&nbsp;kHz, it would have surfaced as a handful of inexplicably wrong keys, never as anything visibly broken.</p>
+      <span class="eyebrow">The file format was changing the key of the song</span>
+      <p>We fed the exact same chord into our analyser twice, saved at two different audio qualities. One came back <em>C major</em>. The other came back <em>E minor</em>. Nothing about the music changed &mdash; just the file. And since nearly every file uses the same quality, this would have shown up as a few songs with mysteriously wrong keys, never as anything obviously broken.</p>
     </div>
     <div class="stack g8">
-      <span class="eyebrow">A real fix that bought nothing</span>
-      <p>Pitch classes were weighted by how many frequency bins happened to land in them &mdash; class A collected 12 of 88, C&sharp; got 4 &mdash; so white noise read confidently as A minor. Genuinely broken, clearly worth fixing. After fixing it, out-of-sample agreement went from marginally above chance to marginally below. The defect was real; it simply was not the thing holding mode back.</p>
+      <span class="eyebrow">We fixed a real bug and it changed nothing</span>
+      <p>Our key detector was genuinely broken: it would listen to pure static and confidently announce &ldquo;A minor.&rdquo; We tracked down why, fixed it properly, re-ran everything &mdash; and the accuracy went from <em>slightly better</em> than guessing to <em>slightly worse</em> than guessing. The bug was real. It just wasn&rsquo;t what was holding us back. So we dropped that feature.</p>
     </div>
     <div class="stack g8">
-      <span class="eyebrow">Sources that imitate trends</span>
-      <p>Four separate defects produced discontinuities shaped exactly like findings: a matcher dropping 24&nbsp;% of tracks unevenly by country, a fallback anti-correlated with what it estimated, an archive that stopped publishing stream counts, and a throttled API read as an empty market. A discontinuity at a source boundary is now the default explanation for any discontinuity until ruled out.</p>
+      <span class="eyebrow">Data that fakes a trend</span>
+      <p>Four separate times, a glitch produced a chart that looked exactly like a discovery: a matcher that quietly dropped a quarter of songs, but more in some countries than others. An archive that stopped reporting listener counts halfway through. A rate-limited server that looked like a country with no music at all. Now the first question about any dramatic jump in the data is &ldquo;did our data source change that week?&rdquo;</p>
     </div>
   </div>
 </section>
@@ -247,20 +248,20 @@ footer{border-top:1px solid var(--rule);padding:34px 0 60px;color:var(--soft);fo
 
 <section class="stack g20" style="padding-top:60px">
   <div class="col stack g20">
-    <h2>What this does not settle</h2>
-    <p>The panel is <strong>95&nbsp;% pre-2022</strong>, so its unemployment variation is dominated by COVID and it barely touches the inflation shock that followed. Tempo was never run as an outcome &mdash; that needs an audio crawl at panel scale. Consumer confidence is unwired. And the long single-country spine, 1958&ndash;2026, remains the one place a claim about the last ten recessions could be tested at all.</p>
-    <p class="note">A null on chart concentration against unemployment, in this window, at this resolution. Not a claim that music is deaf to the economy.</p>
+    <h2>What this doesn&rsquo;t prove</h2>
+    <p>That music is deaf to the economy. Only that <em>this</em> measurement, over <em>these</em> years, in <em>these</em> countries, didn&rsquo;t find it.</p>
+    <p>The honest caveats: almost all our data lands before 2022, so it&rsquo;s really a story about the COVID years and not the inflation shock that followed. We never got to test tempo &mdash; whether hard times make music slower &mdash; because that needs far more audio than we could gather. And the really juicy version of this question, the one covering ten recessions since 1958, is still sitting there unanswered.</p>
+    <p class="note">A boring result, published as loudly as an exciting one would have been. That was the deal we made with ourselves before we started.</p>
   </div>
 </section>
 
 <footer>
   <div class="stack g8">
-    <p class="mono" style="font-size:.8rem">Specification committed before any test was run &middot; amended twice, both before the first run &middot; primary specification run once</p>
-    <p>Every figure is reproducible from the committed data. Components are published separately and never silently averaged.</p>
+    <p class="mono" style="font-size:.8rem">Prediction published before any test was run &middot; the main test was run exactly once</p>
+    <p>Every number here can be regenerated from the data in the repo. Nothing is averaged together to hide a weak ingredient.</p>
   </div>
 </footer>
 </div>
-
 <script>
 const NS="http://www.w3.org/2000/svg";
 const el=(n,a={})=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;};
@@ -285,7 +286,7 @@ function interval(mount,{lo,hi,beta,domain,unit,height=118}){
   // zero rule — the whole point
   svg.appendChild(el("line",{x1:x(0),y1:14,x2:x(0),y2:mid,stroke:ox,"stroke-width":1.5,"stroke-dasharray":"3 3"}));
   const zl=el("text",{x:x(0),y:10,"text-anchor":"middle",class:"axis",fill:ox});
-  zl.textContent="ZERO"; svg.appendChild(zl);
+  zl.textContent="NO EFFECT"; svg.appendChild(zl);
   // interval bar
   const y=mid-26;
   svg.appendChild(el("line",{x1:x(lo),y1:y,x2:x(hi),y2:y,stroke:brass,"stroke-width":9,"stroke-linecap":"butt",opacity:.55}));
@@ -299,15 +300,15 @@ function interval(mount,{lo,hi,beta,domain,unit,height=118}){
 interval("hero",{lo:-5.95,hi:10.72,beta:2.39,domain:[-15,15],unit:"%",height:132});
 
 const cells=[
-  {t:"Concentration on exchange rate",p:"0.965",lo:-2.01,hi:2.10,beta:0.05,dom:[-15,15]},
-  {t:"Catalog share on unemployment",p:"0.955",lo:-6.92,hi:4.27,beta:-1.33,dom:[-15,15]},
-  {t:"Catalog share on exchange rate",p:"0.776",lo:-12.46,hi:2.53,beta:-4.97,dom:[-15,15]}
+  {t:"Currency crashes \u2192 same few songs?",v:"no",lo:-2.01,hi:2.10,beta:0.05,dom:[-15,15]},
+  {t:"Unemployment \u2192 old comfort music?",v:"no",lo:-6.92,hi:4.27,beta:-1.33,dom:[-15,15]},
+  {t:"Currency crashes \u2192 old comfort music?",v:"no",lo:-12.46,hi:2.53,beta:-4.97,dom:[-15,15]}
 ];
 const sec=document.getElementById("secondary");
 cells.forEach((c,i)=>{
   const d=document.createElement("div"); d.className="figure";
   d.innerHTML=`<div class="figure-title"><h3 style="font-size:1.05rem">${c.t}</h3>
-    <span class="verdict">p ${c.p}</span></div><div id="sec${i}"></div>`;
+    <span class="verdict">${c.v}</span></div><div id="sec${i}"></div>`;
   sec.appendChild(d);
   interval(`sec${i}`,{lo:c.lo,hi:c.hi,beta:c.beta,domain:c.dom,unit:"%",height:104});
 });
@@ -335,7 +336,7 @@ cells.forEach((c,i)=>{
     t.textContent=(k>0?"+":"")+k; svg.appendChild(t);
   });
   const ax=el("text",{x:(L+W-R)/2,y:H-6,"text-anchor":"middle",class:"axis"});
-  ax.textContent="WEEKS FROM ONSET"; svg.appendChild(ax);
+  ax.textContent="WEEKS BEFORE / AFTER LOCKDOWN"; svg.appendChild(ax);
   data.forEach(([k,b,se])=>{
     const t=1.96*se;
     svg.appendChild(el("line",{x1:xs(k),y1:ys(b-t),x2:xs(k),y2:ys(b+t),stroke:brass,"stroke-width":2.5,opacity:.5}));
